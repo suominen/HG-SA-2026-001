@@ -104,7 +104,7 @@ their tests, and `tests/test_table_groups.py` came from
       created by rsync.
 - [x] Verify the site renders at `https://kimmo.cloud/HG-SA-2026-001/`,
       including the RSS feed and OG metadata.
-- [ ] Front-page entry in `~/src/kimmo.cloud/index.html` under
+- [x] Front-page entry in `~/src/kimmo.cloud/index.html` under
       "Applications", newest first.
 
 ### 5. Automated maintenance
