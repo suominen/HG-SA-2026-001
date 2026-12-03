@@ -100,16 +100,16 @@ their tests, and `tests/test_table_groups.py` came from
 ### 4. Publish
 
 - [x] First `make build` and inspect `site/public/` locally.
-- [ ] First `make dist` to push to `haig` — `htdocs/HG-SA-2026-001/`
+- [x] First `make dist` to push to `haig` — `htdocs/HG-SA-2026-001/`
       created by rsync.
-- [ ] Verify the site renders at `https://kimmo.cloud/HG-SA-2026-001/`,
+- [x] Verify the site renders at `https://kimmo.cloud/HG-SA-2026-001/`,
       including the RSS feed and OG metadata.
 - [ ] Front-page entry in `~/src/kimmo.cloud/index.html` under
       "Applications", newest first.
 
 ### 5. Automated maintenance
 
-`main` has to be pushed to `origin` first: the wrapper runs
+`main` was pushed to `origin` first: the wrapper runs
 `git fetch origin` under `set -eu`, so every scheduled run would abort
 without it. Then, as recorded in `CLAUDE.md`:
 
@@ -119,8 +119,6 @@ ln -sr ~/src/HG-SA-2026-001/systemd/hg-sa-2026-001-tracker-update.service \
        ~/.config/systemd/user/
 systemctl --user daemon-reload
 ```
-
-- [ ] `main` pushed, worktree added, unit linked.
 
 The tracker has no timer of its own: the `pending-auto-updates` sweep
 (`~/src/pending-auto-updates`) runs it in turn at 05:05 and 17:05 and
