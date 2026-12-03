@@ -1,0 +1,543 @@
+#!/bin/sh
+# Local HG-SA-2026-001 tracker auto-update.
+# Started as hg-sa-2026-001-tracker-update.service by the
+# pending-auto-updates sweep (~/src/pending-auto-updates).
+# Logs land in the user journal:
+#   journalctl --user -u hg-sa-2026-001-tracker-update
+#
+# Executed from the primary checkout (~/src/HG-SA-2026-001), which carries
+# only reviewed, merged code. It drives the dedicated worktree at
+# ~/src/auto-update/HG-SA-2026-001, checked out on branch `auto-update`:
+# each run merges origin/main forward into that branch and lets
+# headless Claude commit any updates back onto auto-update only.
+# Merges of auto-update -> main are manual.
+#
+# Running the copy inside the worktree instead would hand the agent
+# its own wrapper: it can commit to `auto-update`, so anything written
+# there executes on the next run, as this user, outside Claude Code's
+# permission scoping. Keeping the code that runs (CODE) and the tree
+# the agent writes (WORKTREE) strictly apart is what prevents that, so
+# the guards below refuse to run if the two ever coincide.
+#
+# The worktree path can be overridden by argument, for testing against
+# a scratch checkout.
+#
+# One wrapper serves both tracker kinds. MODE below is seeded per
+# tracker: kernel reads the ~/src/linux/* kernel clones (plus nixpkgs
+# and pve-kernel); package reads the distro package clones (nixpkgs,
+# pkgsrc, and for this tracker the two BSD ports trees).
+
+set -eu
+# pipefail so a failure on the left of the final prompt|claude
+# pipeline (e.g. the prompt file turning unreadable mid-run) fails
+# the unit instead of feeding claude a truncated prompt.
+set -o pipefail
+
+PROG="${0##*/}"
+
+# Which clone set to refresh and which mode-only tools to allowlist.
+# Seeded per tracker from the template's MODE token; an unrecognised
+# value fails the check below the same way a typo would.
+MODE='package'
+
+case "${MODE}" in
+kernel|package)
+  ;;
+*)
+  echo "${PROG}: MODE must be 'kernel' or 'package' (got '${MODE}')" 1>&2
+  exit 1
+  ;;
+esac
+
+CODE="$(realpath "$(dirname "${0}")/..")"
+SLUG="${CODE##*/}"
+WORKTREE="${1:-${HOME}/src/auto-update/${SLUG}}"
+
+if [ ! -d "${WORKTREE}/.git" ] && [ ! -f "${WORKTREE}/.git" ]
+then
+  echo "${PROG}: no git worktree at ${WORKTREE}" 1>&2
+  exit 1
+fi
+
+if [ "$(realpath "${WORKTREE}")" = "${CODE}" ]
+then
+  echo "${PROG}: refusing to run from the agent-writable worktree;" \
+       'invoke scripts/auto-update from the primary checkout' 1>&2
+  exit 1
+fi
+
+cd "${WORKTREE}"
+
+# Identify this tracker on the first line of every run, so syslog
+# summaries that aggregate several trackers' output (all logged under
+# the generic `auto-update` process name) can be told apart.
+echo "HG-SA-2026-001 tracker auto-update starting ($(date -u +%FT%TZ))"
+
+# Refresh the local clones the agent reads via origin/... refs.
+# Doing this here, rather than in the prompt, makes the refresh
+# deterministic — a headless agent occasionally skips these and
+# then reports findings against stale remote-tracking refs (e.g. a
+# nixos channel pointer advancing past the local nixpkgs clone).
+#
+# The tracker jobs run minutes apart and share these clones, so
+# skip a clone any of them refreshed within the last 2 hours. git
+# touches .git/FETCH_HEAD on every fetch, even a no-op one, so its
+# mtime is "when we last checked"; a clone never fetched has no
+# FETCH_HEAD and counts as stale, and a failed fetch leaves it
+# untouched, so the next job retries instead of skipping.
+fetch_if_stale()
+{
+  local repo label
+  repo="${1}"
+  label="${2}"
+  shift 2
+
+  if [ -n "$(find "${repo}/.git/FETCH_HEAD" -mmin -120 2>/dev/null)" ]
+  then
+    echo "Skipping ${label} fetch (refreshed within 2 hours)"
+    return 0
+  fi
+  git -C "${repo}" fetch --quiet "${@}" ||
+    echo "${PROG}: warn: ${label} fetch failed" 1>&2
+}
+
+# nixpkgs: the channel package pins for the NixOS rows, and the
+# history scripts/nixos-first-shipped resolves release revisions
+# against. Both tracker kinds read it.
+fetch_if_stale "${HOME}/src/nixos/nixpkgs" nixpkgs origin
+
+case "${MODE}" in
+kernel)
+  fetch_if_stale "${HOME}/src/linux/stable" linux-stable --all --tags
+  # vulns: the kernel CVE -> fix-commit / fixed-version database. Keeps the
+  # per-branch dyad lookup for HG-SA-2026-001 fresh.
+  fetch_if_stale "${HOME}/src/linux/vulns" linux-vulns origin
+  # pve-kernel: Proxmox's kernel packaging repo, where every security
+  # cherry-pick is listed by name/CVE in debian/changelog. Shared like
+  # the others, so the agent reads it via origin/... refs instead of
+  # cloning it per run into the worktree.
+  fetch_if_stale "${HOME}/src/proxmox/pve-kernel" pve-kernel origin
+  ;;
+package)
+  # pkgsrc: DISTNAME / PKGREVISION / patches on trunk and the current
+  # quarterly branch.
+  fetch_if_stale "${HOME}/src/netbsd/pkgsrc" pkgsrc origin
+  # FreeBSD and OpenBSD ports: devel/mercurial on main / the
+  # quarterly branch, and on master.
+  fetch_if_stale "${HOME}/src/freebsd/ports" freebsd-ports origin
+  fetch_if_stale "${HOME}/src/openbsd/ports" openbsd-ports origin
+  ;;
+esac
+
+git fetch --quiet origin
+
+# Clear any scratch a previous run's agent left behind. Untracked
+# debris trips the dirty-tree check below, and every later run then
+# refuses to start until someone removes it by hand -- a silent
+# stall. git clean catches any name (a bare glob would miss a
+# leftover whose name strays from .scratch-) while leaving ignored files
+# and modified tracked files alone, so an interrupted run still
+# stops at the dirty-tree check for a human to look at.
+git clean -fd
+
+if [ -n "$(git status --porcelain)" ]
+then
+  echo 'Working tree dirty; refusing to run. Clean it up and retry.' 1>&2
+  exit 1
+fi
+
+git switch --quiet auto-update
+git merge --quiet --no-edit origin/main
+
+# Everything the agent can commit to `auto-update` is untrusted input,
+# including any file that would later run as code or grant permissions.
+# The wrapper and the prompt are read from CODE rather than from here,
+# and the run is refused outright if the merged worktree's executable
+# surface differs from origin/main. Diffing the working tree (not just
+# HEAD) covers a committed edit and an uncommitted one alike. CLAUDE.md
+# is in that surface because the agent loads it as project
+# instructions, and .mcp.json because it can name commands to run.
+#
+# A refusal is a stop-and-look, not a transient: it means something
+# rewrote code on the branch that only the tracker content should
+# reach. Inspect the diff before clearing it.
+#
+# The diff sees only tracked files, so a second check refuses any
+# untracked or ignored file there too: a gitignored
+# .claude/settings.local.json survives the git clean above, and a run
+# that writes one (sort -o and git log --output can) would otherwise
+# carry its own permission grants into every later run.
+if ! git diff --quiet origin/main -- scripts .claude CLAUDE.md .mcp.json ||
+  [ -n "$(git status --porcelain --ignored --untracked-files=all -- \
+    scripts .claude CLAUDE.md .mcp.json)" ]
+then
+  echo 'Worktree code/config differs from origin/main; refusing to' \
+       'run. Inspect it:' 1>&2
+  echo "  git -C ${WORKTREE} diff origin/main --" \
+       'scripts .claude CLAUDE.md .mcp.json' 1>&2
+  echo "  git -C ${WORKTREE} status --ignored --untracked-files=all --" \
+       'scripts .claude CLAUDE.md .mcp.json' 1>&2
+  exit 1
+fi
+
+# Headless run. Permission scope (Edit the tracker, fetch and WebFetch
+# the listed sources, grep/sort/jq to sift them, scratch and rm for
+# scratch files, the read-only lookup helpers in scripts/, git + date
+# for the commit step) goes in --settings JSON because
+# --allowed-tools on the CLI silently ignores Bash patterns.
+# `default` mode under -p with no TTY refuses anything outside the
+# allowlist without prompting.
+#
+# The git rules are enumerated per subcommand rather than `git:*` on
+# purpose: publishing is a breakpoint that needs a human. Read-only
+# git commands are auto-classified as safe and run either way, but a
+# mutating one needs a matching rule -- so with no rule for it, the
+# permission system refuses to publish, rather than that resting on
+# prose in the prompt. `gh` is absent for the same reason, so no PR
+# can be opened either.
+#
+# Scratch files live in the worktree: Claude Code confines Bash file
+# reads to the session working directory, so /tmp scratch can be
+# written but never read back. rm is allowlisted so the agent can
+# remove its own scratch before committing; Claude Code confines rm
+# the same way, so the grant cannot touch the shared clones or
+# anything else outside the worktree. The git clean above sweeps
+# any scratch files a run forgets.
+#
+# Writing a scratch file takes the scratch helper: Claude Code refuses
+# every `> file` redirection into the worktree -- the refusal names
+# the worktree as the one allowed directory and blocks anyway (a
+# Claude Code bug, seen on 2.1.241 through 2.1.247). tee used to be
+# allowlisted for that, but unlike rm and the file readers (grep,
+# sort, jq, cat, head -- all probe-verified to refuse a path outside
+# the worktree even under an explicit rule), tee's target is not
+# confined: it can write anywhere the unit lets this user write --
+# the worktree's own .claude/settings.json included, with
+# self-composed content. scratch writes only `.scratch-<name>` beside
+# the worktree's .git. Two Bash write paths remain that the
+# permission system does not confine, `sort -o FILE` and the
+# `--output=FILE` that git log, show and diff accept (probe-verified
+# on 2.1.247 to write outside the worktree). They rest on the unit
+# sandbox (ProtectHome=read-only plus ReadWritePaths), which still
+# leaves the worktree's own .claude/ and ~/.claude/projects writable;
+# the guard above catches a planted settings file on the next run. A
+# manual run with a WORKTREE argument has no sandbox under it.
+#
+# Network access goes through the fetch helper and WebFetch, both
+# limited to the origins in scripts/fetch-origins. A plain curl rule
+# cannot be narrowed: rules are command prefixes, so `curl -X GET:*`
+# is defeated by reordering flags, and even a GET carries data out in
+# its URL, its headers, or the DNS lookup of a made-up hostname, while
+# -T, -d @file, -K and file:// URLs read files Claude Code's read
+# confinement never sees. What bounds that is where a request may go;
+# fetch checks every redirect hop too. The origins list rides in from
+# CODE, like the helpers, and the WebFetch rules below are generated
+# from it, so the two cannot drift apart. There is no Read rule:
+# Claude Code reads the working directory without one, and a bare
+# Read would let the Read tool open any file this user can, such as
+# an SSH key, for a listed URL to carry away. Claude Code also
+# pre-approves WebFetch for a few documentation hosts of its own
+# (docs.python.org answered in a probe); no rule here can remove them.
+#
+# The deny rules keep the agent from rewriting its own executable
+# surface mid-run; the guard above only sees the tree as it stood at
+# the start. Only Edit(...) rules apply to file writes -- a Write(...)
+# rule is ignored (Claude Code warns when one is present).
+#
+# The verification recipes live in scripts/ rather than as inline
+# pipelines, which keeps awk and sed out of the allowlist too. grep
+# and sort are allowlisted even though Claude Code auto-classifies
+# both as read-only: the classifier gives up on an argument holding
+# a `$`, a `\{n\}` interval, or an embedded quote -- `grep '^Package:
+# x$'`, `grep -o '[^:][^:]*$'`, the jq stage's `capture("ver=\"…")`,
+# exactly the shapes the recipes use -- and refuses the whole
+# pipeline; an explicit rule overrides it
+# (probe-verified on 2.1.247). jq is a read-only filter the wrapper
+# already depends on; without it the agent burns retries on python3
+# and awk against the JSON feeds. All three keep Claude Code's
+# read confinement to the worktree under the explicit rule.
+#
+# Those helpers are the one thing the agent both runs and could write,
+# so they are invoked from CODE, never from the worktree. An Edit deny
+# rule alone would not hold: `sort -o` writes a file without going
+# through any file-editing tool. Allowlisting only the CODE path means
+# a worktree copy is not runnable even if something overwrites it.
+# The rule and the path handed to the agent are the same string, so
+# they cannot drift apart: the prompt names each helper as
+# @HELPERS@/<helper>, rendered below. The path goes into the JSON
+# settings and a sed replacement unescaped, so anything beyond a
+# plain path alphabet fails the run here.
+HELPERS="${CODE}/scripts"
+
+case "${HELPERS}" in
+*[!A-Za-z0-9._/-]*)
+  echo "${PROG}: unsupported characters in helper path ${HELPERS}" 1>&2
+  exit 1
+  ;;
+esac
+
+# CLAUDE.md teaches the ~/src/<slug>/scripts/<helper> spelling for
+# interactive use, and the agent copies it as often as the prompt's.
+# Rules match the typed string, so each helper rule is emitted in that
+# spelling too -- but only when ~/src/<slug> is CODE, so both
+# spellings run the same reviewed file.
+tilde_helpers=
+if [ "$(realpath "${HOME}/src/${SLUG}" 2>/dev/null)" = "${CODE}" ]
+then
+  tilde_helpers="~/src/${SLUG}/scripts"
+fi
+
+# The core allowlist in the settings heredoc below is shared;
+# mode_tools adds only what this tracker kind's lookup recipes need.
+# The core list carries `xz -dc` (stdin to stdout only): snapshot.debian.org
+# serves past Sources and Packages indexes only xz-compressed, and both
+# tracker kinds date a Debian testing migration from them.
+#
+# The decompressors and rpmsort get exact rules, no `:*`: unlike grep,
+# sort, jq and tail, Claude Code does not confine their file arguments
+# to the worktree -- `zcat -f`, `gunzip -c`, `xz -dc` and `rpmsort`
+# given any path printed it (probe-verified on 2.1.247) -- and every
+# recipe uses them as bare stdin filters anyway. xq has the same gap
+# but takes a query, so it cannot be pinned the same way; it stays a
+# prefix rule.
+#
+# check-shape is pinned to the one call the prompt gives, argument
+# included: it quotes the start of each paragraph it faults, so a
+# prefix rule would let it be pointed at files outside the worktree.
+case "${MODE}" in
+kernel)
+  # zcat/gunzip unpack the gzipped repodata and Packages indexes,
+  # rpmsort orders the Rocky kernel builds by RPM rules (sort -V
+  # misorders EL8's `553.el8_10` above `553.163.1.el8_10`; it is fed
+  # `kernel-epoch:ver-rel` strings built by the core allowlist's jq,
+  # since it compares anything before the last two dashes as a name,
+  # and grep -o strips the prefix again afterwards) and tail
+  # picks the newest from its output (rpmsort has no reverse flag),
+  # xq answers XPath queries against them (the Rocky changelog
+  # cross-check reads other.xml.gz through it -- a parsed query, not
+  # a grep that assumes createrepo_c's line layout), alas-cve maps a
+  # CVE to the Amazon Linux advisories that fix it (updateinfo.xml is
+  # not line-safe for grep), and git describe maps a fix commit to the
+  # release that carries it -- kernel-side lookups package mode does
+  # not need.
+  #
+  # The pve-kernel branch-listing rules cover the one `git -C` read
+  # the project settings have no rule for: nothing behind `git -C` is
+  # auto-classified read-only (see the settings assembly below), and
+  # a bare `Bash(git branch:*)` rule never matches the `git -C` form
+  # -- matching is a literal prefix on the command the agent types.
+  # The `-r` stays in the rule so mutating `git branch` forms remain
+  # refused, and the two home-directory spellings cover the phrasings
+  # the recipes use; any other spelling fails closed. A heredoc, not
+  # a single-quoted literal, so ${HOME} expands in the second rule.
+  mode_tools="$(cat << EOF
+    "Bash(zcat)",
+    "Bash(gunzip)",
+    "Bash(rpmsort)",
+    "Bash(tail:*)",
+    "Bash(xq:*)",
+    "Bash(${HELPERS}/alas-cve:*)",
+    "Bash(git describe:*)",
+    "Bash(git -C ~/src/proxmox/pve-kernel branch -r:*)",
+    "Bash(git -C ${HOME}/src/proxmox/pve-kernel branch -r:*)"
+EOF
+)"
+  ;;
+package)
+  # nixpkgs-versions / pkgsrc-versions / debian-versions, plus this
+  # tracker's freebsd-ports-versions / openbsd-ports-versions, are the
+  # package-side lookup helpers, and git ls-tree / cat-file /
+  # merge-base back their revision lookups -- package-side needs
+  # kernel mode does not have.
+  # A heredoc, not a single-quoted literal, so ${HELPERS} expands here:
+  # the outer settings heredoc would not re-expand it, and the rule
+  # would never match the path the rendered prompt hands the agent.
+  mode_tools="$(cat << EOF
+    "Bash(${HELPERS}/nixpkgs-versions:*)",
+    "Bash(${HELPERS}/pkgsrc-versions:*)",
+    "Bash(${HELPERS}/debian-versions:*)",
+    "Bash(${HELPERS}/freebsd-ports-versions:*)",
+    "Bash(${HELPERS}/openbsd-ports-versions:*)",
+    "Bash(git ls-tree:*)",
+    "Bash(git cat-file:*)",
+    "Bash(git merge-base:*)"
+EOF
+)"
+  ;;
+esac
+
+# Claude Code matches a Bash rule as a literal prefix of the command
+# the agent types, and never auto-approves `git -C <dir> ...` as
+# read-only in any spelling (probe-verified on 2.1.247), so the
+# project settings' `git -C ~/src/...` rules cover only the tilde
+# spelling. The agent writes the absolute path about half the time
+# and was then refused every clone read in a run -- the pve-kernel
+# `branch -r` pair above spells both by hand for the same reason.
+# Emit every such rule in both spellings, read from CODE's settings
+# (reviewed code), never from the worktree copy the agent can
+# rewrite. Carrying the tilde spelling here too keeps the run from
+# depending on the worktree having been trusted interactively:
+# Claude Code ignores an untrusted workspace's project settings
+# (with a warning), but applies --settings regardless. A settings
+# file without permissions.allow fails the run here, on purpose --
+# better than a session in which every clone read is refused.
+#
+# The WebFetch rules come from the same CODE copy of fetch-origins
+# that scripts/fetch reads, one per listed host (WebFetch rules match
+# a domain, not a scheme or port). A missing origins file fails the
+# run here, like a missing settings file, and so does a line that is
+# not a bare scheme://host[:port] -- fetch would never match it (a
+# path, trailing blanks, a CRLF ending), so it can only be a typo.
+settings="$(jq -c --arg home "${HOME}" \
+    --arg helpers "${HELPERS}" --arg tilde "${tilde_helpers}" \
+    --slurpfile proj "${CODE}/.claude/settings.json" \
+    --rawfile origins "${HELPERS}/fetch-origins" '
+  ([$origins | split("\n")[]
+    | select(test("^\\s*(#|$)") | not)
+    | select(test("^https?://[a-z0-9.-]+(:[0-9]+)?$") | not)]) as $bad
+  | if ($bad | length) > 0
+    then error("bad fetch-origins line: \($bad[0] | @json)")
+    else . end
+  | .permissions.allow += [
+    $proj[0].permissions.allow[]
+    | select(startswith("Bash(git -C ~/"))
+    | ., sub("~/"; $home + "/")
+  ] + ([
+    $origins | split("\n")[]
+    | select(test("^[a-z]+://"))
+    | sub("^[a-z]+://"; "") | sub(":[0-9]+$"; "")
+    | "WebFetch(domain:" + . + ")"
+  ] | unique)
+  | if $tilde == "" then . else .permissions.allow += [
+    .permissions.allow[]
+    | select(startswith("Bash(" + $helpers + "/"))
+    | "Bash(" + $tilde + ltrimstr("Bash(" + $helpers)
+  ] end' << EOF
+  {
+    "permissions": {
+      "allow": [
+	"Edit",
+	"Bash(date:*)",
+	"Bash(rm:*)",
+	"Bash(${HELPERS}/fetch:*)",
+	"Bash(${HELPERS}/scratch:*)",
+	"Bash(grep:*)",
+	"Bash(sort:*)",
+	"Bash(jq:*)",
+	"Bash(xz -dc)",
+	"Bash(${HELPERS}/nixos-first-shipped:*)",
+	"Bash(${HELPERS}/check-shape site/content/_index.md)",
+	"Bash(git add:*)",
+	"Bash(git commit:*)",
+	"Bash(git diff:*)",
+	"Bash(git log:*)",
+	"Bash(git show:*)",
+	"Bash(git status:*)",
+	${mode_tools}
+      ],
+      "deny": [
+	"Edit(./scripts/**)",
+	"Edit(./.claude/**)"
+      ]
+    }
+  }
+EOF
+)"
+
+# The prompt names each helper @HELPERS@/<helper>, rendered here to
+# the allowlisted path: the agent copies recipes verbatim, so a note
+# asking it to rewrite a ./scripts/<helper> spelling was ignored often
+# enough to cost whole runs. A prompt that still holds one fails the
+# run rather than feeding the agent a recipe it cannot run.
+PROMPT="${CODE}/scripts/auto-update-prompt.txt"
+
+if [ ! -r "${PROMPT}" ]
+then
+  echo "${PROG}: cannot read ${PROMPT}" 1>&2
+  exit 1
+fi
+
+if grep -n -F './scripts/' "${PROMPT}" 1>&2
+then
+  echo "${PROG}: ${PROMPT} names a helper by its worktree path;" \
+       'spell it @HELPERS@/<helper>' 1>&2
+  exit 1
+fi
+
+# A mistyped token (@HELPER@) would reach the agent unrendered, so
+# anything token-shaped left after rendering fails the run as well.
+prompt="$(sed "s|@HELPERS@|${HELPERS}|g" "${PROMPT}")"
+
+if printf '%s\n' "${prompt}" | grep -n '@[A-Z_][A-Z_]*@' 1>&2
+then
+  echo "${PROG}: ${PROMPT} holds an unrendered token;" \
+       'only @HELPERS@ is substituted' 1>&2
+  exit 1
+fi
+
+# A run that ends badly says so here: claude can exit non-zero
+# without a word (a run cut off by --max-budget-usd does), and with
+# only set -e to stop the wrapper the journal then shows a failed unit
+# and no reason. Whatever the agent had edited but not committed stays
+# in the worktree, where the dirty-tree check above stops every later
+# run until someone has looked at it. The status passed on is the
+# pipeline's (pipefail), so it also covers the printf feeding it.
+rc=0
+printf '%s\n' "${prompt}" |
+# Session transcripts are kept: each run's session lands under
+# ~/.claude/projects/<worktree-slug>/ and is the only per-command
+# record of what the permission system allowed or denied -- the
+# journal carries just the agent's final summary. The user-level
+# cleanupPeriodDays setting prunes them.
+claude -p \
+  --model claude-sonnet-5 \
+  --permission-mode default \
+  --settings "${settings}" \
+  --output-format text \
+  --max-budget-usd 5 ||
+rc=$?
+
+if [ "${rc}" -ne 0 ]
+then
+  echo "${PROG}: claude exited ${rc} (silently if it ran out of budget);" \
+       "uncommitted edits, if any, are left in ${WORKTREE}, and the" \
+       'next run refuses to start until that tree is clean' 1>&2
+  exit "${rc}"
+fi
+
+# Check the tracker page's shape whenever the worktree's copy differs from
+# origin/main -- that is, whenever the agent has changed it, on this
+# run or an earlier one not yet merged. The prompt has the agent run
+# the same check before it commits, so it can fix what it finds; this
+# is the backstop for a run that skipped it or used up its two rounds
+# of fixes without getting the page to pass. Keying on the difference
+# rather than on HEAD moving also covers an amended commit and a run whose
+# commit landed before claude exited non-zero (the wrapper has exited
+# by then, so the next run picks it up). What is measured is the working
+# tree, which after a clean run equals the branch tip a merge takes.
+#
+# It is the CODE copy of check-shape that runs (the worktree's is
+# untrusted, like the rest of its scripts/), reading the CODE copy of
+# table-groups beside it. A page that is over budget or out of order fails the
+# unit, so the run shows up in `systemctl --user --failed` and the
+# journal names each offence; the commit stays on auto-update for
+# review, since merging to main is manual anyway.
+if ! git diff --quiet origin/main -- site/content/_index.md
+then
+  rc=0
+  "${CODE}/scripts/check-shape" "${WORKTREE}/site/content/_index.md" ||
+  rc=$?
+  case "${rc}" in
+  0)
+    ;;
+  1)
+    echo "${PROG}: the agent's changes leave the tracker's page failing" \
+         'check-shape; fix what is listed above before merging' 1>&2
+    exit 1
+    ;;
+  *)
+    echo "${PROG}: check-shape failed (exit ${rc})" 1>&2
+    exit 1
+    ;;
+  esac
+fi

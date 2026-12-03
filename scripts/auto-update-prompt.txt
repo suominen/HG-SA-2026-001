@@ -1,0 +1,385 @@
+You are running headless from the pending-auto-updates sweep to refresh
+the HG-SA-2026-001 patch tracker. The wrapper has already fetched
+origin and checked out the auto-update branch with origin/main merged
+forward, and has also refreshed the local clones ~/src/nixos/nixpkgs,
+~/src/netbsd/pkgsrc, ~/src/freebsd/ports and ~/src/openbsd/ports,
+skipping any that another tracker fetched within the last two hours —
+inspect them via their refs without re-fetching.
+
+The tracker follows the four Mercurial vulnerabilities fixed by
+Mercurial 7.2.6, published 2026-12-03. They have Mercurial advisory
+ids and, at seed, no CVE ids:
+
+- HG-SA-2026-001 — .hg paths and symlink writes exported by hg archive,
+  hgweb archives and hg cat --output, and accepted on exchange (all
+  versions before 7.2.6)
+- HG-SA-2026-002 — integrity check bypass through in-memory cache
+  poisoning when unbundling (7.1 to 7.2.5)
+- HG-SA-2026-003 — writing through a symlink during a parallel update
+  (2.6 to 7.2.5)
+- HG-SA-2026-004 — configuration injection through line breaks in
+  .hgsub subrepository URLs and in clone/share paths (all versions
+  before 7.2.6)
+
+Sources: the 7.2 release notes and the security page on
+www.mercurial-scm.org, PyPI's JSON API for the releases, and the
+Debian security tracker's page for the mercurial source package.
+
+The tracker carries ONE combined table (the upstream Mercurial row
+first, then Debian, FreeBSD ports, NixOS, nixpkgs, OpenBSD ports,
+pkgsrc). A row is Fixed only when its build carries the fix for EVERY
+advisory that applies to its version: all four from 7.1 on; 001, 003
+and 004 below 7.1. A pristine-upstream build (FreeBSD ports, nixpkgs,
+OpenBSD ports, pkgsrc) is fixed when its version is 7.2.6 or later.
+Only 7.2.6 is fixed upstream: 7.1 and older series get NO release, so
+a build of one is fixed only by backported patches. A partial backport
+leaves the row Vulnerable, with a Status note naming the advisories
+still missing. Mercurial 7.2.5 is NOT fixed (it only blocks the known
+attack for 002). Configuration workarounds never change a verdict.
+"Current version" is LIVE — refresh it for every row on every run.
+"First fixed", "Fixed since" and "Status" are STICKY — they change
+only when a row flips. Do not add tables, columns, or rows for distros,
+releases, or products CLAUDE.md does not list (Rocky, EPEL, Ubuntu,
+Fedora, Alpine, Arch, Amazon Linux, Proxmox VE, TortoiseHg, the
+Mercurial 7.1 and older series, and pkgsrc-2026Q2 are deliberately
+absent), and do not add a column per advisory.
+
+Per-row status, versions and dates all live in site/content/_index.md
+(the canonical tracker). Read it first rather than relying on anything
+cached here.
+
+Helpers: run every script this prompt names by exactly the path given
+(@HELPERS@/<helper>, in the primary checkout). The copies under the
+worktree's own scripts/ are not allowlisted, so calling one is refused.
+
+Fetching: curl is not allowlisted. Make every web request with
+`@HELPERS@/fetch <url>` (body to stdout; `-I` for the response headers,
+the only option it takes). It follows redirects itself and refuses any
+origin not listed in scripts/fetch-origins; WebFetch is limited to the
+same hosts. A refusal is final for this run — don't retry the URL with
+another tool or spelling; note the source as unreachable in the commit
+message instead.
+
+Working-tree hygiene: stream a fetch through a pipe — `@HELPERS@/fetch
+<url> | grep …` — when one pass over the data is enough. If you genuinely
+need a scratch file, write it with `… | @HELPERS@/scratch <name>`, which
+saves standard input as `.scratch-<name>` in the worktree (e.g.
+`.scratch-advisories.json`; <name> starts with a letter or digit, then letters,
+digits, `.`, `_`, `-`); work on it there and `rm` it before you commit —
+never `git add` a scratch file. A shell redirection into a file
+(`> .scratch-…`) is refused by Claude Code even inside the worktree, and
+tee is not allowlisted; retrying either in another spelling is wasted
+effort (`/dev/null` is the one redirection target that passes).
+Decompress before saving (`… | xz -dc | @HELPERS@/scratch x` — xz
+-dc is allowlisted only as a bare stdin filter, never with a file
+argument) and read it back with an allowlisted reader (`grep … .scratch-x.txt`, `jq …
+.scratch-x.json`).
+Don't use /tmp: Bash file reads are confined to the worktree, so a file
+there can be written but not read back. The wrapper's `git clean -fd`
+sweeps forgotten scratch on the next run, but the only thing you should
+leave behind is the edited tracker (and its commit).
+
+Allowlisted tools: Edit, WebFetch (the scripts/fetch-origins hosts
+only), and in Bash date, rm, grep, sort, jq, xz -dc (a bare stdin
+filter only), @HELPERS@/fetch, @HELPERS@/scratch, the @HELPERS@/
+helpers named below, plain `git add/commit/diff/log/show/status/
+ls-tree/cat-file/merge-base`, and the `git -C ~/src/<clone> …` read
+commands used below. curl, tee, python3, awk, sed and cat are NOT
+allowlisted — if one is refused, don't retry it in another spelling;
+every recipe below works without them.
+
+1. Read CLAUDE.md to learn the project conventions (the
+   every-applicable-advisory verdict, the live/sticky column rules,
+   the status wording including :warning: Staged, the derived "Fixed
+   since" rules, the per-distro prose shape rule, and the
+   verification-log rules), then read site/content/_index.md.
+
+2. Refresh every row's "Current version", and re-verify each row
+   currently marked vulnerable (:x:), staged (:warning:), or
+   unverified (:grey_question:). A fixed row keeps its First fixed /
+   Fixed since / Status; only its Current version moves.
+
+   a. Upstream Mercurial (row "7.2 series"). Its Current version is
+      the newest 7.2 release on PyPI:
+
+        @HELPERS@/fetch https://pypi.org/pypi/mercurial/json | jq -r '[.releases | keys[] | select(test("^7\\.2(\\.[0-9]+)?$"))] | sort_by(split(".") | map(tonumber)) | last'
+
+      The row is already Fixed. Then read the security page, which
+      lists every advisory with its CVE id (or a dash) and fixed
+      version, and renders without JavaScript:
+
+        WebFetch https://www.mercurial-scm.org/security.html
+
+      Three things there are tracker changes or commit-message notes:
+
+      - A CVE id now shown for one of the four tracked advisories: add
+        it to the Summary's Advisories row and the Advisories table as
+        "CVE assigned" in CLAUDE.md describes, and name it in the
+        commit message so the user can add it to scripts/tracked-ids
+        (you cannot edit scripts/).
+      - A changed fixed version for a tracked advisory: re-read the
+        release notes section it points to
+        (https://www.mercurial-scm.org/relnotes/7.2.html), which also
+        carries the affected range, and update the Advisories table.
+      - A NEW advisory (HG-SA-2026-006 or later; one is expected for
+        web.archivesubrepos) or a new series (7.3): do not widen the
+        tracker's scope and add no row — mention it in the commit
+        message for the user.
+
+   b. Debian (sid, forky, trixie, bookworm): one command reads every
+      suite's mercurial version and which tracked ids its changelog
+      names:
+
+        @HELPERS@/debian-versions
+
+      Its version column is the row's Current version. The verdict
+      comes ONLY from the security tracker's page for the source
+      package, which renders without JS and lists one entry per
+      advisory (a temporary TEMP-… name while it has no CVE; its
+      Description is the HG-SA id) with each suite's status:
+
+        WebFetch https://security-tracker.debian.org/tracker/source-package/mercurial
+
+      Follow an entry's link for its fixed versions per suite. Find
+      the entries by their HG-SA description, never by a TEMP name —
+      those change — and never compare a Debian version with 7.2.6:
+      Debian backports onto 6.3 and 7.0. A suite is Fixed when every
+      entry that lists it says fixed or not-affected. An advisory with
+      no entry at all on the page is not fixed. One exception, which
+      never makes a row Fixed: when an entry names a fixed version for
+      unstable that the archive does not carry yet, or the helper
+      shows a suite at upstream 7.2.6 or later (or with every
+      applicable id in its last column) while an entry still lists the
+      suite vulnerable, the row is ":warning: Staged" with a note
+      saying which (First fixed and Fixed since stay —). When a suite
+      flips, First fixed is the tracker's fixed version for that
+      suite, the DSA/DLA id goes in the Status note, and Fixed since
+      is the date that suite first carried it (see the Debian recipe
+      in CLAUDE.md — sid's first_seen on snapshot, forky's
+      testing-migration day, a stable suite's DSA/DLA upload). For
+      sid, first_seen from snapshot.debian.org (not the changelog
+      date, which can be a day earlier):
+
+        @HELPERS@/fetch 'https://snapshot.debian.org/mr/package/mercurial/<version>/srcfiles?fileinfo=1'
+
+      Never use today's date as a stand-in, and never copy sid's date
+      to forky.
+
+   c. FreeBSD ports — one command covers devel/mercurial on
+      origin/main and origin/2026Q4:
+
+        @HELPERS@/freebsd-ports-versions
+
+      Record the version it prints (what `pkg info` shows, with `_N`
+      and `,N`) verbatim as Current version; never record `?` — read
+      the Makefile with `git -C ~/src/freebsd/ports show
+      <branch>:devel/mercurial/Makefile` instead. 7.2.6 or later fixes
+      the row. A PORTREVISION bump alone is not a fix. An id in the
+      last column means a file in the port names it — read it and
+      confirm which advisories it covers. Derive a flip's Fixed since
+      from the commit on that branch, chosen by content (on 2026Q4 it
+      is the merge from head, with its own date):
+
+        git -C ~/src/freebsd/ports log --format='%h %cd %s' --date=short -G '^(PORT|DIST)VERSION=' origin/2026Q4 -- devel/mercurial/Makefile
+
+      Also count the VuXML entries naming a tracked advisory; the
+      ### FreeBSD ports prose says whether `pkg audit` flags the
+      package, so update that sentence when the count changes from or
+      to 0:
+
+        git -C ~/src/freebsd/ports show origin/main:security/vuxml/vuln/2026.xml | grep -c -E 'HG-SA-2026-00[1-4]'
+
+   d. NixOS channels and nixpkgs branches — one command reads the
+      channels, one more the ungated branches:
+
+        @HELPERS@/nixpkgs-versions
+        @HELPERS@/nixpkgs-versions branch:master branch:release-26.11 branch:release-26.05
+
+      Each prints the mercurial version pinned by
+      pkgs/by-name/me/mercurial/package.nix (the row's Current
+      version) and which tracked ids that directory names. 7.2.6 or
+      later fixes the row — nixpkgs builds the pristine upstream
+      tarball, so a `-` in the last column does NOT keep such a row
+      vulnerable. An id in the last column means the expression names
+      it — read it and confirm which advisories its patches cover
+      (the 26.05 names are on 7.1, which only patches or a move to
+      7.2.6 can fix):
+
+        git -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix
+
+      A channel whose revision the clone lacks yet prints an
+      `unresolved` row, and the script exits 3; the other channels'
+      rows are still good. Record nothing for that channel this run —
+      it never changes a verdict — and say so in the commit message (or
+      exit without a commit if nothing else changed). Any other
+      non-zero exit is a failure: its output may be cut short, so
+      record nothing for NixOS or nixpkgs this run and say why the same
+      way. Run the helper exactly as written above; never pass it -p.
+
+      When a channel row flips, DERIVE its Fixed since — do not use
+      today's date, and do not reuse another channel's date. First
+      identify the commit that shipped the fix, by SUBJECT (the bump to
+      7.2.6 or later, or the commit adding the patches), not by
+      recency:
+
+        git -C ~/src/nixos/nixpkgs log --format='%H %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial/
+
+      Then ask which published channel release first carried it:
+
+        @HELPERS@/nixos-first-shipped nixos-unstable <commit>
+
+      origin/master serves nixos-unstable, nixos-unstable-small and
+      nixpkgs-unstable; origin/release-26.11 serves nixos-26.11 and
+      nixos-26.11-small, and origin/release-26.05 serves nixos-26.05
+      and nixos-26.05-small — the release channels ship the backport
+      rather than the master commit, so look its SHA up on the release
+      branch. A BRANCH row's Fixed since is instead the date the fix
+      LANDED on that branch — not the fixing commit's own date. The
+      branch's first-parent history lists the merge that brought it in
+      (or the commit itself, if pushed directly):
+
+        git -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial/
+
+      A fix that sits only on a staging* branch is on no tracked row:
+      those rows stay Vulnerable. Record the release name
+      nixos-first-shipped prints in the verification log; never record
+      channel git-revisions anywhere.
+
+   e. OpenBSD ports. -current is devel/mercurial on origin/master:
+
+        @HELPERS@/openbsd-ports-versions
+
+      Record the version it prints as Current version; it leaves out
+      the port's REVISION, so if the Makefile sets REVISION-main, add
+      it as `pN` (`7.2.6p0`):
+
+        git -C ~/src/openbsd/ports show origin/master:devel/mercurial/Makefile
+
+      The 8.0 -stable row has two sources. The package index shows
+      what a host can install; a rebuilt package appears there with
+      its build date:
+
+        @HELPERS@/fetch https://cdn.openbsd.org/pub/OpenBSD/8.0/packages-stable/amd64/ | grep -A1 -E 'href="mercurial-[0-9][^"]*"'
+
+      No match means 8.0 still has its release package (read
+      8.0/packages/amd64/ the same way for the Current version). The
+      port's Makefile on the OPENBSD_8_0 branch shows what the next
+      rebuild will carry (the git mirror has no such branch; the CVS
+      web does):
+
+        @HELPERS@/fetch 'https://cvsweb.openbsd.org/checkout/ports/devel/mercurial/Makefile?rev=OPENBSD_8_0' | grep -E 'MODPY_DISTV|REVISION'
+
+      A package in packages-stable at 7.2.6 or later fixes the row:
+      First fixed is its version, Fixed since the date on the line
+      after its name in the index. While the branch is at 7.2.6 or later and the index
+      has no such package, the row is ":warning: Staged". A rebuilt
+      package of an older version is a lead, not a verdict — follow
+      "OpenBSD verification recipe" in CLAUDE.md to read what the
+      branch carries, and flip only if it names every advisory.
+
+   f. pkgsrc — devel/py-mercurial on origin/trunk (= pkgsrc-current)
+      and origin/pkgsrc-2026Q3:
+
+        @HELPERS@/pkgsrc-versions
+
+      It prints `?` for this package by design (the name depends on
+      the Python version), so build the identifier as the pkgsrc
+      recipe in CLAUDE.md describes: `py<NNN>-mercurial-<VERSION>`
+      plus `nb<PKGREVISION>` when the Makefile sets one, from these
+      three files on each branch:
+
+        git -C ~/src/netbsd/pkgsrc show origin/trunk:devel/py-mercurial/version.mk
+        git -C ~/src/netbsd/pkgsrc show origin/trunk:devel/py-mercurial/Makefile
+        git -C ~/src/netbsd/pkgsrc show origin/trunk:lang/python/pyversion.mk
+
+      (<NNN> is PYTHON_VERSION_DEFAULT; repeat with
+      origin/pkgsrc-2026Q3.) Never record `?` as a version. VERSION at
+      7.2.6 or later fixes the row. An id in the helper's last column
+      means a patch names it — read the patch to see which advisories
+      it covers. Derive a flip's Fixed since from the fixing commit,
+      chosen by content (the oldest VERSION change reaching 7.2.6):
+
+        git -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G '^VERSION=' origin/pkgsrc-2026Q3 -- devel/py-mercurial/version.mk
+
+      A backport patch leaves VERSION alone; date it by the patch
+      naming the advisory instead:
+
+        git -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G 'HG-SA-2026-<nnn>' origin/pkgsrc-2026Q3 -- devel/py-mercurial/patches/
+
+      First fixed is the full identifier including nbN.
+
+3. Edit site/content/_index.md to reflect any changes per the
+   conventions in CLAUDE.md. Live versions go in the table only — never
+   repeat a Current version value in the ### prose or the verification
+   log. Update the relevant `## Verification log` sub-bullet in place
+   rather than appending. Never write "no change", "unchanged", or
+   similar run-outcome prose — an entry that is still accurate reports
+   that by staying untouched. If you make content changes (a Current
+   version bump counts), bump the `lastmod` date in the front-matter.
+   If nothing changed, leave the file alone — don't bump `lastmod` on
+   a no-op run.
+
+4. Check the page's shape on every run, before committing, from the
+   worktree (your cwd) — also when you changed nothing, since an
+   earlier run's unmerged commit may have left the page failing:
+
+     @HELPERS@/check-shape site/content/_index.md
+
+   Type it exactly like that: the rule allows this one command, with
+   this one argument, and any other spelling is refused. No output
+   means the page passes.
+
+   Otherwise each line reads `site/content/_index.md:<line>: <what is
+   wrong>`, and CLAUDE.md has the rule behind each. Fix the page:
+
+     - A paragraph, bullet or log entry over its line budget: split it
+       into a bullet list or shorter paragraphs, move provenance to
+       the verification log, drop what a table cell already says.
+       Never just re-wrap the lines to hide the length.
+     - Rows, `###` sections or log entries out of order: move them.
+
+   Then run it again. Make at most two rounds of fixes; whatever is
+   still listed after the second goes in the commit message, as
+   below.
+
+   Two kinds of line are not yours to fix, so do not edit around
+   them: one saying a cell `belongs to no group` (the group list is
+   under scripts/, which you cannot edit), and any line that does not
+   start with `site/content/_index.md:` (the check itself could not
+   run).
+
+   A shape fix is a change to commit like any other, though on a run
+   that changed nothing else it does not bump `lastmod`. If lines
+   remain, commit anyway and put `CHECK-SHAPE FAILS:` followed by
+   them at the top of the commit message body; with nothing to
+   commit, report them in your final message instead. The wrapper
+   runs the same check after you exit and fails the run while the
+   page does not pass.
+
+5. If you made changes, commit them on the current branch (which is
+   `auto-update` — the wrapper has already switched to it and merged
+   origin/main forward). The permission allowlist matches command
+   prefixes, so phrase the git calls exactly as plain `git add <file>`
+   and `git commit -a -F -` with the message in a quoted heredoc:
+
+     git commit -a -F - <<'EOF'
+     Subject line
+
+     Body.
+     EOF
+
+   Run them from the worktree (your cwd, where the wrapper started
+   you). These forms are NOT allowlisted and will be denied: `git -C
+   <path> add/commit` (prefix is `git -C`, not `git commit`), compound
+   commands (`cd … && git commit`), and writing the message to a temp
+   file first (`mktemp` and `cat` are not allowlisted). If a git call
+   comes back "requires approval", re-phrase it into the plain-prefix
+   form above — nothing can approve a prompt in a headless run, so a
+   denied commit otherwise strands the run's work uncommitted. Do NOT
+   create a new branch, do NOT switch branches, do NOT push, and do NOT
+   open a PR. The user merges auto-update into main manually. If
+   nothing changed, exit without committing.
+
+If you hit unexpected errors or substantive changes you can't
+confidently encode, commit your best attempt and note open questions in
+the commit message.

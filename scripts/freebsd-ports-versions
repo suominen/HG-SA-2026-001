@@ -1,0 +1,467 @@
+#!/bin/sh
+# @(#)$KimmoSuominen$
+#
+# Report the package version, and the tracked advisory ids the port
+# names, for the tracked FreeBSD ports on the tracked ports branches.
+#
+# 20261027  Kimmo Suominen
+#
+
+set -eu
+
+PATH=/bin:/usr/bin:/usr/local/bin:/usr/pkg/bin
+export PATH
+
+# The clone named by -r is read, never fetched into, and its own
+# config must not decide what git runs. GIT_NO_LAZY_FETCH stops a
+# partial clone fetching a missing object (which runs the configured
+# upload-pack); GIT_ALLOW_PROTOCOL=none refuses every transport even
+# where the repository's config allows one, on a git too old for the
+# first; GIT_NO_REPLACE_OBJECTS keeps a refs/replace entry from
+# turning a file read into a commit display (see the *_git wrapper).
+GIT_NO_LAZY_FETCH=1
+GIT_ALLOW_PROTOCOL=none
+GIT_NO_REPLACE_OBJECTS=1
+export GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL GIT_NO_REPLACE_OBJECTS
+
+PROG="${0##*/}"
+
+PORTS_REPO="${HOME}/src/freebsd/ports"
+BRANCHES='origin/main origin/2026Q4'
+PORTS='devel/mercurial'
+IDS="${0%/*}/tracked-ids"
+
+die()
+{
+    printf '%s: %s\n' "${PROG}" "${*}" 1>&2
+    exit 1
+}
+
+warn()
+{
+    printf '%s: warning: %s\n' "${PROG}" "${*}" 1>&2
+}
+
+# The headless agent may run this helper with any arguments, so a name
+# that reaches a git argument or a file name is checked before any git
+# call: letters, digits, `.`, `_`, `+`, `-`, and the extra characters
+# in ${3}; never a leading `-` (a git option), a leading `/` (never
+# valid after `branch:`, and git reports it as absent), or `..`.
+check_name()
+{
+    case "${2}" in
+    ''|-*|/*|*..*|*[!A-Za-z0-9._+${3}-]*)
+	die "Invalid ${1}: ${2}"
+	;;
+    esac
+}
+
+# Run a read-only git command in the clone (see the GIT_* settings
+# above). Files are read with `cat-file blob`, never `show`: shown as
+# a diff, an object can run the repository's textconv driver or its
+# gpg.program. The -c settings back that up for anything that does
+# display a commit.
+ports_git()
+{
+    git -c protocol.allow=never -c core.fsmonitor=false \
+	-c log.showSignature=false -C "${PORTS_REPO}" "${@}"
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [-b branches] [-i file] [-p ports] [-r repo]
+
+Print one tab-separated line per tracked ports branch and port:
+
+	<branch> <port> <version> <ids|->
+
+The version is what \`pkg info\` prints after the package name:
+PORTVERSION, or the version derived from DISTVERSION, then \`_N\`
+for a non-zero PORTREVISION and \`,N\` for a non-zero PORTEPOCH.
+The Makefile is read together with the port-local files it includes
+by name (www/node24 keeps its version in Makefile.version), inlined
+in place one level deep; the framework's <bsd.port*.mk> includes are
+not read. A version this script cannot work out safely -- a variable
+it cannot expand, an assignment inside a .if block, a DISTVERSION
+whose shape the ports framework would rewrite -- prints \`?\`:
+read the Makefile yourself. \`?\` never means "not packaged".
+
+PORTREVISION bumps for many reasons besides security patches, so the
+last column separately lists the tracked advisory ids (one per line
+in the ids file, default: tracked-ids next to this script) named
+anywhere under the port's directory -- the Makefile or a patch under
+files/, in a file name or a file body -- or \`-\` when none is.
+
+A tracked quarterly branch the clone does not have yet -- one FreeBSD
+has not cut -- prints \`-\` for the version and \`absent\` in the last
+column instead of failing, so the row can exist ahead of the branch.
+A missing origin/main, or a port missing from a branch that exists,
+is an error: the clone is not what it should be. A clone not fetched
+in the last 24 hours draws a warning, since every row may then be
+stale.
+
+The clone is read through its origin/... refs and is never fetched
+here; refresh it yourself, or let the auto-update wrapper do it.
+
+Options:
+-b	Branches to read (default: ${BRANCHES})
+-h	Show this help
+-i	File listing the tracked ids (default: ${IDS})
+-p	Ports to read (default: ${PORTS})
+-r	Path to the local ports clone (default: ${PORTS_REPO})
+EOF
+}
+
+# Print the value of a Makefile variable, or nothing when unset.  The
+# last assignment wins, as in make itself.  A ?= assignment only sets
+# a variable not already set above it.  An assignment this cannot
+# evaluate -- inside a .if or .for block, or a != or += -- prints
+# ${?}, which every caller reports as unknown.
+makevar()
+{
+    local mk var
+    mk="${1}"
+    var="${2}"
+
+    printf '%s\n' "${mk}" |
+    awk -v var="${var}" '
+	/^\.[ \t]*(if|for)/ { depth++; next }
+	/^\.[ \t]*end(if|for)/ { if (depth > 0) depth--; next }
+	match($0, "^" var "[ \t]*[?:!+]?=") {
+	    op = substr($0, RSTART + RLENGTH - 2, 1)
+	    if (depth > 0 || op == "!" || op == "+")
+		unknown = 1
+	    if (op == "?" && set)
+		next
+	    val = substr($0, RSTART + RLENGTH)
+	    sub(/^[ \t]*/, "", val)
+	    sub(/#.*/, "", val)
+	    sub(/[ \t].*/, "", val)
+	    # := expands at assignment time, which last-wins cannot model.
+	    if (op == ":" && val ~ /\$/)
+		unknown = 1
+	    set = 1
+	}
+	END { print (unknown ? "${?}" : val) }'
+}
+
+# Expand the plain ${NAME} references in ${1} from the Makefile text
+# in ${2}, innermost-last, as make would.  A reference to an unset
+# variable, or one with modifiers, is left in place for the caller to
+# report as unknown; the pass limit stops a self-referencing variable
+# from looping.
+expand_vars()
+{
+    local val mk name ref sub pass
+    val="${1}"
+    mk="${2}"
+
+    pass=0
+    while [ "${pass}" -lt 10 ]
+    do
+	pass=$((pass + 1))
+	name="$(printf '%s\n' "${val}" |
+	    sed -n 's/^[^$]*\${\([A-Za-z0-9_][A-Za-z0-9_]*\)}.*/\1/p')"
+	[ -n "${name}" ] || break
+	sub="$(makevar "${mk}" "${name}")"
+	[ -n "${sub}" ] || break
+	ref="\${${name}}"
+	val="${val%%"${ref}"*}${sub}${val#*"${ref}"}"
+    done
+
+    printf '%s\n' "${val}"
+}
+
+# Append the lines of file ${1} to ${tmp}/expanded, inlining in place
+# the port-local files it includes: a quoted include naming a plain
+# file in the port's directory, with or without a ${.CURDIR}/ prefix,
+# one level deep (${4} is 1 inside an inlined file, where a further
+# include is not followed).  Any quoted include not followed is
+# unknown ground and is listed in ${tmp}/unknown, so the version
+# prints as ?; the framework's <...> includes are skipped.  An
+# optional include (.sinclude, .-include) of a file the branch lacks
+# reads nothing, as in make; a plain include of one is an error.
+expand_file()
+{
+    local file branch port nested line path optional
+    file="${1}"
+    branch="${2}"
+    port="${3}"
+    nested="${4}"
+
+    while IFS= read -r line || [ -n "${line}" ]
+    do
+	printf '%s\n' "${line}" >> "${tmp}/expanded"
+	case "${line}" in
+	.*include*\"*)
+	    ;;
+	*)
+	    continue
+	    ;;
+	esac
+	path="$(printf '%s\n' "${line}" |
+	    sed -n 's/^\.[ 	]*[-sd]\{0,1\}include[ 	][ 	]*"\([^"]*\)".*/\1/p')"
+	[ -n "${path}" ] ||
+	continue
+	optional=0
+	if printf '%s\n' "${line}" |
+	    grep -q '^\.[ 	]*[-sd]include'
+	then
+	    optional=1
+	fi
+	path="${path#'${.CURDIR}/'}"
+	case "${nested}:${path}" in
+	*:|*:*'$'*|*:*/*|*:*..*|*:-*|1:*)
+	    printf '%s\n' "${path}" >> "${tmp}/unknown"
+	    continue
+	    ;;
+	esac
+	if ! ports_git cat-file -e "${branch}:${port}/${path}" 2> /dev/null
+	then
+	    [ "${optional}" -eq 1 ] ||
+	    die "No ${port}/${path} on ${branch}"
+	    continue
+	fi
+	ports_git cat-file blob "${branch}:${port}/${path}" \
+	    > "${tmp}/include" 2> "${tmp}/errors" ||
+	die "Cannot read ${port}/${path} on ${branch}:" \
+	    "$(sed -n 1p "${tmp}/errors")"
+	expand_file "${tmp}/include" "${branch}" "${port}" 1
+    done < "${file}"
+}
+
+# Print the Makefile of ${2} on branch ${1} with its port-local
+# includes inlined (see expand_file); ${tmp}/unknown ends up non-empty
+# when an include was left unread.
+read_makefile()
+{
+    local branch port
+    branch="${1}"
+    port="${2}"
+
+    ports_git cat-file blob "${branch}:${port}/Makefile" \
+	> "${tmp}/Makefile" 2> "${tmp}/errors" ||
+    die "Cannot read ${port}/Makefile on ${branch}:" \
+	"$(sed -n 1p "${tmp}/errors")"
+
+    : > "${tmp}/expanded"
+    : > "${tmp}/unknown"
+    expand_file "${tmp}/Makefile" "${branch}" "${port}" 0
+    cat "${tmp}/expanded"
+}
+
+# Print the package version the Makefile text ${1} yields, ? when it
+# cannot be worked out, or nothing when it declares no version at all.
+package_version()
+{
+    local mk portversion distversion rev epoch
+    mk="${1}"
+
+    portversion="$(makevar "${mk}" PORTVERSION)"
+    distversion="$(makevar "${mk}" DISTVERSION)"
+    rev="$(makevar "${mk}" PORTREVISION)"
+    epoch="$(makevar "${mk}" PORTEPOCH)"
+
+    if [ -z "${portversion}" ] && [ -z "${distversion}" ]
+    then
+	return 0
+    fi
+
+    portversion="$(expand_vars "${portversion}" "${mk}")"
+    distversion="$(expand_vars "${distversion}" "${mk}")"
+    rev="$(expand_vars "${rev}" "${mk}")"
+    epoch="$(expand_vars "${epoch}" "${mk}")"
+
+    if [ -z "${portversion}" ]
+    then
+	# bsd.port.mk rewrites any DISTVERSION with letters or dashes
+	# into a PORTVERSION (1.0rc1 -> 1.0.r1) by rules not modelled
+	# here; only a plain dotted number passes through unchanged.
+	case "${distversion}" in
+	*[!0-9.]*)
+	    echo '?'
+	    return 0
+	    ;;
+	esac
+	portversion="${distversion}"
+    fi
+
+    case "${portversion}" in
+    ''|*[!0-9A-Za-z.]*)
+	echo '?'
+	return 0
+	;;
+    esac
+    case "${rev}:${epoch}" in
+    *[!0-9:]*)
+	echo '?'
+	return 0
+	;;
+    esac
+
+    case "${rev}" in
+    ''|0)
+	;;
+    *)
+	portversion="${portversion}_${rev}"
+	;;
+    esac
+    case "${epoch}" in
+    ''|0)
+	;;
+    *)
+	portversion="${portversion},${epoch}"
+	;;
+    esac
+    printf '%s\n' "${portversion}"
+}
+
+# Print the tracked ids a port's directory names, comma-separated, or
+# `-`.  -w keeps CVE-2026-6103 from matching inside CVE-2026-61030.
+# git grep exits 1, quietly, when nothing matches.  It also exits 1
+# when it cannot read a file, saying so only on stderr, so any error
+# output counts as a failure too -- never as "no mention".
+port_ids()
+{
+    local branch port rc found
+    branch="${1}"
+    port="${2}"
+
+    rc=0
+    ports_git grep -h -o -w -F -f "${pattern_file}" \
+	"${branch}" -- "${port}/" \
+	> "${tmp}/matches" 2> "${tmp}/errors" || rc=$?
+
+    if [ "${rc}" -gt 1 ] || [ -s "${tmp}/errors" ]
+    then
+	die "git grep failed on ${port}/ at ${branch}:" \
+	    "$(sed -n 1p "${tmp}/errors")"
+    fi
+
+    ports_git ls-tree -r --name-only "${branch}" "${port}/" |
+    sed 's,.*/,,' |
+    grep -o -w -F -f "${pattern_file}" >> "${tmp}/matches" || true
+
+    found="$(sort -u "${tmp}/matches" | paste -s -d , -)"
+    echo "${found:--}"
+}
+
+while getopts b:hi:p:r: opt
+do
+    case "${opt}" in
+    b)  BRANCHES="${OPTARG}";;
+    h)  usage; exit 0;;
+    i)  IDS="${OPTARG}";;
+    p)  PORTS="${OPTARG}";;
+    r)  PORTS_REPO="${OPTARG}";;
+    *)  usage 1>&2; exit 2;;
+    esac
+done
+shift $((${OPTIND} - 1))
+
+if [ $# -ne 0 ]
+then
+    usage 1>&2
+    exit 2
+fi
+
+command -v git > /dev/null ||
+die 'git is required'
+
+for v in ${BRANCHES}
+do
+    check_name branch "${v}" '/'
+done
+for v in ${PORTS}
+do
+    check_name port "${v}" '/'
+done
+
+[ -f "${IDS}" ] && [ -r "${IDS}" ] ||
+die "Cannot read ${IDS}"
+
+ports_git rev-parse --git-dir > /dev/null 2>&1 ||
+die "Not a git clone: ${PORTS_REPO}"
+
+# The wrapper fetches the clone before each scheduled run; a stale one
+# reports old versions as current.
+gitdir="$(ports_git rev-parse --absolute-git-dir)"
+if [ -z "$(find "${gitdir}/FETCH_HEAD" -mmin -1440 2> /dev/null)" ]
+then
+    warn "${PORTS_REPO} not fetched in the last 24 hours; rows may be stale"
+fi
+
+# The newest quarterly branch the clone has; a tracked quarterly branch
+# missing from the clone is only legitimate if it is newer than this.
+newest="$(ports_git for-each-ref --format='%(refname:short)' \
+    'refs/remotes/origin/*' |
+    grep -x 'origin/[0-9][0-9][0-9][0-9]Q[1-4]' |
+    sort |
+    sed -n '$p')" ||
+true
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT INT TERM HUP
+
+# git grep -f wants a pattern file with no comments or blank lines.
+pattern_file="${tmp}/ids"
+grep -v -e '^#' -e '^[ 	]*$' "${IDS}" > "${pattern_file}" ||
+die "No ids in ${IDS}"
+
+# A missing branch is checked for before any row prints: a partial
+# listing would read as a result. Only a quarterly branch not cut yet
+# may be missing: FreeBSD cuts them on its own schedule and a tracker
+# may seed the row ahead of the cut. A misspelt branch, or one older
+# than a branch the clone has, means the tracker or the clone is
+# wrong.
+for branch in ${BRANCHES}
+do
+    ports_git rev-parse --verify --quiet "${branch}^{commit}" > /dev/null &&
+    continue
+    case "${branch}" in
+    origin/[0-9][0-9][0-9][0-9]Q[1-4])
+	;;
+    *)
+	die "No ${branch} in ${PORTS_REPO}"
+	;;
+    esac
+    if [ -n "${newest}" ] &&
+	[ "$(printf '%s\n%s\n' "${newest}" "${branch}" |
+	    sort | sed -n '$p')" != "${branch}" ]
+    then
+	die "No ${branch} in ${PORTS_REPO}, which has ${newest}"
+    fi
+done
+
+for branch in ${BRANCHES}
+do
+    if ! ports_git rev-parse --verify --quiet \
+	"${branch}^{commit}" > /dev/null
+    then
+	for port in ${PORTS}
+	do
+	    printf '%s\t%s\t-\tabsent\n' "${branch}" "${port}"
+	done
+	continue
+    fi
+
+    for port in ${PORTS}
+    do
+	# Assign in two steps: a die inside read_makefile's substitution
+	# would otherwise only end the subshell.
+	read_makefile "${branch}" "${port}" > "${tmp}/mk"
+	mk="$(cat "${tmp}/mk")"
+
+	version="$(package_version "${mk}")"
+	[ -n "${version}" ] ||
+	die "No PORTVERSION or DISTVERSION in ${port}/Makefile on ${branch}"
+	if [ -s "${tmp}/unknown" ]
+	then
+	    version='?'
+	fi
+
+	ids="$(port_ids "${branch}" "${port}")"
+	printf '%s\t%s\t%s\t%s\n' "${branch}" "${port}" "${version}" "${ids}"
+    done
+done

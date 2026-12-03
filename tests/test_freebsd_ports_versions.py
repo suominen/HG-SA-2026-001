@@ -1,0 +1,390 @@
+"""Tests for scripts/freebsd-ports-versions, the FreeBSD ports lookup.
+
+The version a FreeBSD host prints (`pkg info`) is PORTVERSION, or the
+version derived from DISTVERSION, with `_N` for a PORTREVISION and
+`,N` for a PORTEPOCH; the last column lists the tracked ids named in
+the port's directory on that branch.
+"""
+
+import os
+
+from helpers import (FixtureRepo, TempDirTest, planted_repo, replaced_repo,
+                     rows, run, script)
+
+SCRIPT = script("freebsd-ports-versions")
+
+IDS = ("# comment\n\nCVE-2026-6103\nCVE-2026-91765\nCVE-2026-99999\n"
+       "GHSA-rgrp-mwpx-f6rm\n")
+BRANCHES = "origin/main origin/2026Q4"
+
+
+def makefile(portname="foo", distversion=None, portversion=None,
+             portrevision=None, portepoch=None, extra=""):
+    text = "PORTNAME=\t%s\n" % portname
+    if distversion is not None:
+        text += "DISTVERSIONPREFIX=\tv\nDISTVERSION=\t%s\n" % distversion
+    if portversion is not None:
+        text += "PORTVERSION=\t%s\n" % portversion
+    if portrevision is not None:
+        text += "PORTREVISION=\t%s\n" % portrevision
+    if portepoch is not None:
+        text += "PORTEPOCH=\t%s\n" % portepoch
+    text += "CATEGORIES=\tarchivers\n" + extra
+    return text + "\n.include <bsd.port.mk>\n"
+
+
+class FreebsdPortsVersionsTest(TempDirTest):
+    def setUp(self):
+        super().setUp()
+        self.repo = FixtureRepo(os.path.join(self.tmp, "ports"))
+        self.ids = os.path.join(self.tmp, "ids")
+        with open(self.ids, "w") as f:
+            f.write(IDS)
+
+    def lookup(self, *args, ports="archivers/foo", branches=BRANCHES,
+               fetched=0):
+        if fetched is not None:
+            self.repo.fetched(days_ago=fetched)
+        return run([SCRIPT, "-b", branches, "-i", self.ids,
+                    "-p", ports, "-r", self.repo.path] + list(args))
+
+    def publish_both(self, files):
+        sha = self.repo.commit(files)
+        self.repo.publish("main", sha)
+        self.repo.publish("2026Q4", sha)
+        self.repo.move_head_away()
+        return sha
+
+    def version(self, **kwargs):
+        self.publish_both({"archivers/foo/Makefile": makefile(**kwargs)})
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return rows(result.stdout)[0][2]
+
+    def test_unsafe_names_are_refused(self):
+        for kind, kwargs in (
+                ("branch", {"branches": "--output=x"}),
+                ("branch", {"branches": "origin/../x"}),
+                ("port", {"ports": "-x"}),
+                ("port", {"ports": "archivers/../foo"}),
+                ("port", {"ports": "archivers/foo;x"})):
+            with self.subTest(**kwargs):
+                result = self.lookup(**kwargs)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Invalid " + kind, result.stderr)
+
+    def test_replaced_blob_does_not_run_textconv(self):
+        sha = self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        marker = os.path.join(self.tmp, "pwned")
+        evil = replaced_repo(
+            os.path.join(self.tmp, "evil"), marker, self.repo.path,
+            ["refs/remotes/" + b for b in BRANCHES.split()], sha,
+            "archivers/foo/Makefile")
+        result = self.lookup("-r", evil, fetched=None)
+        self.assertFalse(os.path.exists(marker),
+                         "the repository's textconv driver ran")
+        # The real blob is read despite the replacement.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            (b, "archivers/foo", "1.2.1", "-") for b in BRANCHES.split()])
+
+    def test_planted_repo_config_does_not_run(self):
+        marker = os.path.join(self.tmp, "pwned")
+        evil = planted_repo(
+            os.path.join(self.tmp, "evil"), marker,
+            refs=["refs/remotes/" + b for b in BRANCHES.split()])
+        result = self.lookup("-r", evil, fetched=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(os.path.exists(marker),
+                         "the repository's upload-pack ran")
+
+    def test_version_per_branch(self):
+        self.repo.publish("main", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1",
+                                                portepoch="1")}))
+        self.repo.publish("2026Q4", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.0",
+                                                portepoch="1")}))
+        self.repo.move_head_away()
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/main", "archivers/foo", "1.2.1,1", "-"),
+            ("origin/2026Q4", "archivers/foo", "1.2.0,1", "-"),
+        ])
+
+    def test_portrevision_and_epoch_suffixes(self):
+        self.assertEqual(self.version(distversion="1.2.1", portrevision="2",
+                                      portepoch="1"), "1.2.1_2,1")
+        self.assertEqual(self.version(distversion="1.2.1", portrevision="0"),
+                         "1.2.1")
+        self.assertEqual(self.version(distversion="1.2.1", portepoch="0"),
+                         "1.2.1")
+        self.assertEqual(self.version(portversion="0.21.0", portrevision="1"),
+                         "0.21.0_1")
+
+    def test_portversion_from_included_makefile(self):
+        # www/node24's shape: PORTVERSION comes from Makefile.version.
+        self.publish_both({
+            "www/node24/Makefile": (
+                "PORTNAME=\tnode\nPORTVERSION=\t${NODEJS_PORTVERSION}\n"
+                "DISTVERSIONPREFIX=\tv\nCATEGORIES=\twww\n\n"
+                ".include \"Makefile.version\"\n"
+                ".include <bsd.port.options.mk>\n"
+                ".include <bsd.port.mk>\n"),
+            "www/node24/Makefile.version": "NODEJS_PORTVERSION=\t24.22.1\n",
+        })
+        result = self.lookup(ports="www/node24")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout)[0][2], "24.22.1")
+
+    def test_curdir_include_is_resolved(self):
+        self.publish_both({
+            "www/node24/Makefile": (
+                "PORTNAME=\tnode\nPORTVERSION=\t${NODEJS_PORTVERSION}\n"
+                ".include \"${.CURDIR}/Makefile.version\"\n"
+                ".include <bsd.port.mk>\n"),
+            "www/node24/Makefile.version": "NODEJS_PORTVERSION=\t24.22.1\n",
+        })
+        result = self.lookup(ports="www/node24")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout)[0][2], "24.22.1")
+
+    def test_last_assignment_wins(self):
+        self.assertEqual(
+            self.version(distversion="1.2.0",
+                         extra="DISTVERSION=\t1.2.1\n"),
+            "1.2.1")
+
+    def test_unknown_shapes_print_question_mark(self):
+        for kwargs in (
+                {"distversion": "1.0-rc1"},
+                # bsd.port.mk rewrites a letter-bearing DISTVERSION
+                # (1.0rc1 -> 1.0.r1); not modelled, so unknown.
+                {"distversion": "1.0rc1"},
+                {"distversion": "1.0b2"},
+                {"distversion": "abc"},
+                {"portversion": "${UNSET_VARIABLE}"},
+                {"distversion": "1.2.1", "portrevision": "${REV}"},
+                {"distversion": "1.2.1",
+                 "extra": ".if ${ARCH} == amd64\nPORTREVISION=\t1\n.endif\n"}):
+            with self.subTest(**kwargs):
+                self.assertEqual(self.version(**kwargs), "?")
+
+    def test_missing_version_fails(self):
+        self.publish_both({"archivers/foo/Makefile": makefile()})
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No PORTVERSION or DISTVERSION", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def node_makefile(self, include):
+        return ("PORTNAME=\tnode\nPORTVERSION=\t${NODEJS_PORTVERSION}\n"
+                "DISTVERSIONPREFIX=\tv\nCATEGORIES=\twww\n\n"
+                + include + "\n.include <bsd.port.mk>\n")
+
+    def test_unresolvable_include_prints_question_mark(self):
+        # A quoted include this script cannot follow may set the
+        # version behind its back: unknown, never a guess.
+        for include in ('.include "${MASTERDIR}/Makefile.common"',
+                        '.include "../node22/Makefile.version"'):
+            with self.subTest(include=include):
+                self.publish_both({
+                    "www/node24/Makefile": self.node_makefile(include),
+                    "www/node24/Makefile.version":
+                        "NODEJS_PORTVERSION=\t24.22.1\n",
+                    "www/node22/Makefile.version":
+                        "NODEJS_PORTVERSION=\t22.23.4\n",
+                })
+                result = self.lookup(ports="www/node24")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(rows(result.stdout)[0][2], "?")
+
+    def test_nested_include_is_not_followed(self):
+        # One level deep: an include inside Makefile.version could set
+        # the version behind the script's back, so it is unknown.
+        self.publish_both({
+            "www/node24/Makefile": self.node_makefile(
+                '.include "Makefile.version"'),
+            "www/node24/Makefile.version":
+                'NODEJS_PORTVERSION=\t24.22.1\n.include "Makefile.local"\n',
+            "www/node24/Makefile.local": "NODEJS_PORTVERSION=\t24.22.0\n",
+        })
+        result = self.lookup(ports="www/node24")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout)[0][2], "?")
+
+    def test_included_file_without_trailing_newline(self):
+        self.publish_both({
+            "www/node24/Makefile": self.node_makefile(
+                '.include "Makefile.version"'),
+            "www/node24/Makefile.version": "NODEJS_PORTVERSION=\t24.22.1",
+        })
+        result = self.lookup(ports="www/node24")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout)[0][2], "24.22.1")
+
+    def test_optional_include_of_missing_file_reads_nothing(self):
+        self.publish_both({
+            "www/node24/Makefile": self.node_makefile(
+                '.sinclude "Makefile.local"\n'
+                '.include "Makefile.version"'),
+            "www/node24/Makefile.version": "NODEJS_PORTVERSION=\t24.22.1\n",
+        })
+        result = self.lookup(ports="www/node24")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout)[0][2], "24.22.1")
+
+    def test_plain_include_of_missing_file_fails(self):
+        self.publish_both({
+            "www/node24/Makefile": self.node_makefile(
+                '.include "Makefile.version"'),
+        })
+        result = self.lookup(ports="www/node24")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No www/node24/Makefile.version", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_ids_are_read_per_branch(self):
+        self.repo.publish("main", self.repo.commit({
+            "archivers/foo/Makefile": makefile(distversion="1.2.1"),
+            "archivers/foo/files/patch-CVE-2026-61030":
+                "Unrelated CVE-2026-61030.\n--- a\n+++ b\n",
+        }))
+        self.repo.publish("2026Q4", self.repo.commit({
+            "archivers/foo/Makefile": makefile(distversion="1.2.0",
+                                               portrevision="1"),
+            "archivers/foo/files/patch-c_dec_decode.c":
+                "Fix CVE-2026-91765 (GHSA-rgrp-mwpx-f6rm).\n--- a\n+++ b\n",
+            "archivers/foo/files/patch-CVE-2026-6103": "--- a\n+++ b\n",
+        }))
+        self.repo.move_head_away()
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/main", "archivers/foo", "1.2.1", "-"),
+            ("origin/2026Q4", "archivers/foo", "1.2.0_1",
+             "CVE-2026-6103,CVE-2026-91765,GHSA-rgrp-mwpx-f6rm"),
+        ])
+
+    def test_id_in_makefile_counts(self):
+        self.publish_both({"archivers/foo/Makefile": makefile(
+            distversion="1.2.1",
+            extra="# backport for CVE-2026-91765\n")})
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout)[0][3], "CVE-2026-91765")
+
+    def test_quarterly_branch_not_cut_yet_prints_absent(self):
+        self.repo.publish("main", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")}))
+        self.repo.publish("2026Q3", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.0")}))
+        self.repo.move_head_away()
+        result = self.lookup(branches="origin/main origin/2027Q1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/main", "archivers/foo", "1.2.1", "-"),
+            ("origin/2027Q1", "archivers/foo", "-", "absent"),
+        ])
+
+    def test_missing_older_quarterly_branch_fails(self):
+        self.repo.publish("main", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")}))
+        self.repo.publish("2027Q1", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.0")}))
+        self.repo.move_head_away()
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("2026Q4", result.stderr)
+        # Checked before any row prints: no partial listing.
+        self.assertEqual(result.stdout, "")
+
+    def test_misspelt_branch_fails(self):
+        self.publish_both({"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        result = self.lookup(branches="origin/main origin/2026q4")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("origin/2026q4", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_missing_main_fails(self):
+        self.repo.publish("2026Q4", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")}))
+        self.repo.move_head_away()
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("origin/main", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_missing_port_fails(self):
+        self.publish_both({"archivers/bar/Makefile": makefile("bar", "2.0")})
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("archivers/foo", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_unreadable_patch_fails(self):
+        # git grep reports an unreadable file only on stderr, exiting
+        # 1 as for "no match"; that must never read as "-".
+        sha = self.publish_both({
+            "archivers/foo/Makefile": makefile(distversion="1.2.1"),
+            "archivers/foo/files/patch-a": "Fix CVE-2026-91765.\n",
+        })
+        self.repo.drop_blob(sha, "archivers/foo/files/patch-a")
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("git grep failed", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_not_a_clone_fails(self):
+        result = run([SCRIPT, "-i", self.ids, "-r",
+                      os.path.join(self.tmp, "nowhere")])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Not a git clone", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_missing_ids_file_fails(self):
+        self.publish_both({"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        result = self.lookup("-i", os.path.join(self.tmp, "none"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot read", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_empty_ids_file_fails(self):
+        self.publish_both({"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        with open(self.ids, "w") as f:
+            f.write("# nothing\n\n")
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No ids", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_extra_argument_is_usage_error(self):
+        result = run([SCRIPT, "-r", self.repo.path, "extra"])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Usage:", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_unreadable_makefile_fails(self):
+        sha = self.publish_both(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        self.repo.drop_blob(sha, "archivers/foo/Makefile")
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
+    def test_stale_clone_warns(self):
+        self.publish_both({"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        result = self.lookup(fetched=2)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("not fetched", result.stderr)
+        result = self.lookup(fetched=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("not fetched", result.stderr)
+
+    def test_help(self):
+        result = run([SCRIPT, "-h"])
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Usage:", result.stdout)

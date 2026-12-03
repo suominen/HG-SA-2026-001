@@ -1,0 +1,437 @@
+#!/bin/sh
+# @(#)$KimmoSuominen$
+#
+# Report the package versions each tracked NixOS / nixpkgs channel
+# currently pins, and the tracked advisory ids the package's
+# expressions and patches name.
+#
+# 20260721  Kimmo Suominen
+#
+
+set -eu
+
+PATH=/bin:/usr/bin:/usr/local/bin:/usr/pkg/bin
+export PATH
+
+# The clone named by -r is read, never fetched into, and its own
+# config must not decide what git runs. GIT_NO_LAZY_FETCH stops a
+# partial clone fetching a missing object (which runs the configured
+# upload-pack); GIT_ALLOW_PROTOCOL=none refuses every transport even
+# where the repository's config allows one, on a git too old for the
+# first; GIT_NO_REPLACE_OBJECTS keeps a refs/replace entry from
+# turning a file read into a commit display (see the *_git wrapper).
+GIT_NO_LAZY_FETCH=1
+GIT_ALLOW_PROTOCOL=none
+GIT_NO_REPLACE_OBJECTS=1
+export GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL GIT_NO_REPLACE_OBJECTS
+
+PROG="${0##*/}"
+
+NIXPKGS="${HOME}/src/nixos/nixpkgs"
+CHANNEL_URL='https://channels.nixos.org'
+CHANNELS='nixos-unstable nixos-unstable-small nixos-26.11 nixos-26.11-small'
+CHANNELS="${CHANNELS} nixos-26.05 nixos-26.05-small nixpkgs-unstable"
+# Channels and branch:<name> rows that may not exist yet: a release
+# about to be cut. Such a name prints an `absent` row instead of
+# failing, so a tracker can list it ahead of the release. Any other
+# name that is missing is still an error.
+PENDING=''
+PKG_DIR='pkgs/by-name/me/mercurial'
+EXPRS='package.nix'
+IDS="${0%/*}/tracked-ids"
+CHANNEL_URL_DEFAULT="${CHANNEL_URL}"
+CURL_OPTS='--connect-timeout 15 --max-time 60 --retry 2'
+
+die()
+{
+    printf '%s: %s\n' "${PROG}" "${*}" 1>&2
+    exit 1
+}
+
+warn()
+{
+    printf '%s: warning: %s\n' "${PROG}" "${*}" 1>&2
+}
+
+# The headless agent may run this helper with any arguments, so they
+# are checked before any request or git call. A base URL must be the
+# real one or a loopback test server, http://127.0.0.1:<port>[/path]:
+# any other would let a run send a request -- and whatever it put in
+# the URL -- to a host outside scripts/fetch-origins.
+check_base_url()
+{
+    local url default rest port path
+    url="${1}"
+    default="${2}"
+
+    if [ "${url}" = "${default}" ]
+    then
+	return 0
+    fi
+
+    case "${url}" in
+    http://127.0.0.1:*)
+	;;
+    *)
+	die "Invalid base URL: ${url}"
+	;;
+    esac
+
+    rest="${url#http://127.0.0.1:}"
+    port="${rest%%/*}"
+    path="${rest#"${port}"}"
+
+    case "${port}" in
+    ''|*[!0-9]*)
+	die "Invalid base URL: ${url}"
+	;;
+    esac
+
+    case "${path}" in
+    *[!A-Za-z0-9._/-]*)
+	die "Invalid base URL: ${url}"
+	;;
+    esac
+
+    # A local server must not redirect a run to some other host.
+    CURL_OPTS="${CURL_OPTS} --max-redirs 0"
+}
+
+# A name that reaches a URL, a git argument, a file name, or a sed
+# program: letters, digits, `.`, `_`, `+`, `-`, and the extra
+# characters in ${3}; never a leading `-` (a git option), a leading
+# `/` (an absolute path: never valid after `rev:`, as a pathspec, or
+# in a URL path), or `..`.
+check_name()
+{
+    case "${2}" in
+    ''|-*|/*|*..*|*[!A-Za-z0-9._+${3}-]*)
+	die "Invalid ${1}: ${2}"
+	;;
+    esac
+}
+
+# Run a read-only git command in the clone (see the GIT_* settings
+# above). Files are read with `cat-file blob`, never `show`: shown as
+# a diff, an object can run the repository's textconv driver or its
+# gpg.program. The -c settings back that up for anything that does
+# display a commit.
+nixpkgs_git()
+{
+    git -c protocol.allow=never -c core.fsmonitor=false \
+	-c log.showSignature=false -C "${NIXPKGS}" "${@}"
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [-c url] [-d dir] [-e exprs] [-i file] [-p names]
+	[-r repo] [channel ...]
+
+Print one tab-separated line per tracked channel:
+
+	<channel> <version> [<version> ...] <ids|->
+
+There is one version column per tracked expression (${EXPRS}), in
+that order: the version each pins at the channel's current revision
+-- one column per upstream track in the tracker's tables. An
+expression that is missing, or whose \`version = "...";\` cannot be
+read, is an error rather than a guess.
+
+The last column lists the tracked advisory ids (one per line in the
+ids file, default: tracked-ids next to this script) named anywhere in
+the package directory, in a file name or a file's contents, or \`-\`
+when none is -- a release branch can ship a fix as a patch on an
+older base rather than as a version bump. Read the expression before
+calling a row either way.
+
+Channel revisions are read from channels.nixos.org and resolved in the
+local clone, which is never fetched here; refresh it yourself, or let
+the auto-update wrapper do it. A clone not fetched in the last 24
+hours draws a warning, since branch rows may then be stale.
+
+A channel whose pointer names a commit the clone does not have yet
+prints \`-\` for every version and \`unresolved\` for the ids. The
+other channels still print, and the script then exits 3 rather than
+0: the channel moved past the clone's last fetch, so fetch it and
+rerun. A pointer that is not a commit id at all is an error. Errors
+exit 1, even after some rows have printed.
+
+An argument of the form branch:<name> reads the tip of that git branch
+instead of a channel pointer -- use it for the ungated branches a flake
+input can pin, e.g. branch:master or branch:release-XX.YY.
+
+A pending name (-p) that does not exist yet prints \`-\` for every
+version and \`absent\` for the ids, and does not change the exit
+status: a release that has not been cut is an answer, not a failure.
+For a channel that means its pointer answers 404 without a redirect
+and the clone has no origin/<channel> ref; for branch:<name>, that
+the clone has no origin/<name> ref. Once the name exists it is read
+like any other, and a ref that is there but does not resolve is an
+error. A name not listed as pending is an error when missing.
+
+-p takes one argument, a space-separated list that replaces the
+default; a branch is listed with its branch: prefix, and an empty
+list (-p '') lets nothing be absent.
+
+Options:
+-c	Base URL of the channel pointers (default: ${CHANNEL_URL})
+-d	Package directory under the nixpkgs root (default: ${PKG_DIR})
+-e	Expressions in the package directory (default: ${EXPRS})
+-h	Show this help
+-i	File listing the tracked ids (default: ${IDS})
+-p	Names that may be absent (default: ${PENDING:-none})
+-r	Path to the local nixpkgs clone (default: ${NIXPKGS})
+EOF
+}
+
+# Print the version an expression pins at rev, or nothing.
+pinned_version()
+{
+    local rev file
+    rev="${1}"
+    file="${2}"
+
+    nixpkgs_git cat-file blob "${rev}:${PKG_DIR}/${file}" 2> /dev/null |
+    sed -n 's/^[ 	]*version[ 	]*=[ 	]*"\([^"]*\)".*/\1/p' |
+    sed -n 1p
+}
+
+# Print the tracked ids the package directory names at rev,
+# comma-separated, or `-`.  -w keeps CVE-2026-6103 from matching
+# inside CVE-2026-61030.  git grep exits 1, quietly, when nothing
+# matches.  It also exits 1 when it cannot read a file, saying so
+# only on stderr, so any error output counts as a failure too --
+# never as "no patches".
+package_ids()
+{
+    local rev rc found
+    rev="${1}"
+
+    rc=0
+    nixpkgs_git grep -h -o -w -F -f "${pattern_file}" \
+	"${rev}" -- "${PKG_DIR}/" \
+	> "${tmp}/matches" 2> "${tmp}/errors" || rc=$?
+
+    if [ "${rc}" -gt 1 ] || [ -s "${tmp}/errors" ]
+    then
+	die "git grep failed on ${PKG_DIR} at ${rev}:" \
+	    "$(sed -n 1p "${tmp}/errors")"
+    fi
+
+    nixpkgs_git ls-tree -r --name-only "${rev}" "${PKG_DIR}/" |
+    sed 's,.*/,,' |
+    grep -o -w -F -f "${pattern_file}" >> "${tmp}/matches" || true
+
+    found="$(sort -u "${tmp}/matches" | paste -s -d , -)"
+    echo "${found:--}"
+}
+
+# Succeed if the channel or branch:<name> argument is listed in
+# PENDING, as a whole word.
+is_pending()
+{
+    local name
+    for name in ${PENDING}
+    do
+	if [ "${name}" = "${1}" ]
+	then
+	    return 0
+	fi
+    done
+    return 1
+}
+
+# Succeed if the clone has the remote-tracking ref origin/<name>,
+# whether or not it resolves: only a ref that is not there at all may
+# make a pending name absent. A damaged ref is a failure instead.
+has_ref()
+{
+    local rc
+    rc=0
+    nixpkgs_git show-ref --verify --quiet \
+	"refs/remotes/origin/${1}" || rc=$?
+    case "${rc}" in
+    0)  return 0;;
+    1)  return 1;;
+    *)  die "Cannot look up origin/${1} in ${NIXPKGS}";;
+    esac
+}
+
+# Print a row that has no versions: the name, `-` per expression, and
+# the word that says why (absent, unresolved).
+empty_row()
+{
+    local line file
+    line="${1}"
+    for file in ${EXPRS}
+    do
+	line="${line}	-"
+    done
+    printf '%s\t%s\n' "${line}" "${2}"
+}
+
+while getopts c:d:e:hi:p:r: opt
+do
+    case "${opt}" in
+    c)  CHANNEL_URL="${OPTARG}";;
+    d)  PKG_DIR="${OPTARG}";;
+    e)  EXPRS="${OPTARG}";;
+    h)  usage; exit 0;;
+    i)  IDS="${OPTARG}";;
+    p)  PENDING="${OPTARG}";;
+    r)  NIXPKGS="${OPTARG}";;
+    *)  usage 1>&2; exit 2;;
+    esac
+done
+shift $((${OPTIND} - 1))
+
+if [ $# -gt 0 ]
+then
+    CHANNELS="${*}"
+fi
+
+command -v curl > /dev/null ||
+die 'curl is required'
+
+command -v git > /dev/null ||
+die 'git is required'
+
+check_base_url "${CHANNEL_URL}" "${CHANNEL_URL_DEFAULT}"
+check_name directory "${PKG_DIR}" '/'
+for v in ${EXPRS}
+do
+    check_name expression "${v}" '/'
+done
+for v in ${CHANNELS}
+do
+    check_name channel "${v}" '/:'
+done
+for v in ${PENDING}
+do
+    check_name 'pending name' "${v}" '/:'
+done
+
+[ -f "${IDS}" ] && [ -r "${IDS}" ] ||
+die "Cannot read ${IDS}"
+
+nixpkgs_git rev-parse --git-dir > /dev/null 2>&1 ||
+die "Not a git clone: ${NIXPKGS}"
+
+# The wrapper fetches the clone before each scheduled run; a stale one
+# still resolves branch:... rows, just to an old tip.
+gitdir="$(nixpkgs_git rev-parse --absolute-git-dir)"
+if [ -z "$(find "${gitdir}/FETCH_HEAD" -mmin -1440 2> /dev/null)" ]
+then
+    warn "${NIXPKGS} not fetched in the last 24 hours;" \
+	'branch rows may be stale'
+fi
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT INT TERM HUP
+
+# git grep -f wants a pattern file with no comments or blank lines.
+pattern_file="${tmp}/ids"
+grep -v -e '^#' -e '^[ 	]*$' "${IDS}" > "${pattern_file}" ||
+die "No ids in ${IDS}"
+
+status=0
+
+for channel in ${CHANNELS}
+do
+    case "${channel}" in
+    branch:*)
+	# An ungated git branch, which is what a flake input pinned to
+	# github:NixOS/nixpkgs/<branch> resolves to. It has no channel
+	# pointer -- the branch tip is the revision.
+	ref="origin/${channel#branch:}"
+	if is_pending "${channel}" &&
+	    ! has_ref "${channel#branch:}"
+	then
+	    empty_row "${channel}" absent
+	    continue
+	fi
+	rev="$(nixpkgs_git rev-parse --verify --quiet \
+	    "${ref}^{commit}")" ||
+	die "No such branch in ${NIXPKGS}: ${ref}"
+	;;
+    *)
+	# The pointer 302s to releases.nixos.org, hence -L. No -f: the
+	# status decides, since a 404 is an answer for a pending channel
+	# and nothing else is.
+	rm -f "${tmp}/pointer"
+	code="$(curl -sSL ${CURL_OPTS} -o "${tmp}/pointer" \
+	    -w '%{http_code} %{num_redirects}' \
+	    "${CHANNEL_URL}/${channel}/git-revision")" ||
+	die "Cannot read the channel pointer for ${channel}"
+	case "${code}" in
+	'200 '*)
+	    ;;
+	'404 0')
+	    # Not there, with no redirect: channels.nixos.org itself
+	    # does not know the channel. A channel that has published
+	    # also has its branch in nixpkgs: with that in the clone,
+	    # a missing pointer is a fault.
+	    if is_pending "${channel}" &&
+		! has_ref "${channel}"
+	    then
+		empty_row "${channel}" absent
+		continue
+	    fi
+	    die "Cannot read the channel pointer for ${channel}" \
+		"(HTTP ${code% *})"
+	    ;;
+	*)
+	    die "Cannot read the channel pointer for ${channel}" \
+		"(HTTP ${code% *})"
+	    ;;
+	esac
+	rev="$(cat "${tmp}/pointer")"
+	# Only a full commit id may count as unresolved below: an error
+	# page served with a 200, or a ref name that happens to resolve
+	# in the clone, must not pass for a channel revision.
+	case "${rev}" in
+	*[!0-9a-f]*|'')
+	    die "The channel pointer for ${channel} is not a commit id"
+	    ;;
+	esac
+	if [ "${#rev}" -ne 40 ]
+	then
+	    die "The channel pointer for ${channel} is not a commit id"
+	fi
+	;;
+    esac
+
+    # A channel pointer can move past the clone's last fetch -- the
+    # wrapper skips the fetch when another tracker made one recently.
+    # Report it and carry on, so the other channels still print.
+    if ! nixpkgs_git cat-file -e "${rev}^{commit}" 2> /dev/null
+    then
+	warn "Revision ${rev} of ${channel} is not in ${NIXPKGS};" \
+	    'fetch the clone and retry'
+	empty_row "${channel}" unresolved
+	status=3
+	continue
+    fi
+
+    line="${channel}"
+    for file in ${EXPRS}
+    do
+	version="$(pinned_version "${rev}" "${file}")"
+	# An interpolated "${major}.${minor}" is not a version either.
+	case "${version}" in
+	''|*'${'*)
+	    die "Cannot read the version pinned by ${file} at ${channel}"
+	    ;;
+	esac
+	line="${line}	${version}"
+    done
+
+    # Assign first: a die inside a substitution used as a printf
+    # argument would be swallowed, printing a row with no ids.
+    ids="$(package_ids "${rev}")"
+
+    printf '%s\t%s\n' "${line}" "${ids}"
+done
+
+exit "${status}"

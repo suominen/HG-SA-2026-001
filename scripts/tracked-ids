@@ -1,0 +1,14 @@
+# Advisory ids the tracker follows, one per line: every advisory the
+# tracker's verdict keys on, plus any CVE or other id a packager
+# might cite instead.  The lookup helpers (debian-versions,
+# nixpkgs-versions, pkgsrc-versions, freebsd-ports-versions,
+# openbsd-ports-versions) report which of these a changelog or patch
+# names; '#' lines and blank lines are ignored.  Keep it in step with
+# the ids the tracker page lists.
+#
+# Mercurial's own advisory ids: none of the four had a CVE id when
+# the tracker was seeded.  Add each CVE here when one is assigned.
+HG-SA-2026-001
+HG-SA-2026-002
+HG-SA-2026-003
+HG-SA-2026-004

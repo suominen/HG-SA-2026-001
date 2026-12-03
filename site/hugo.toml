@@ -1,0 +1,41 @@
+baseURL = "https://kimmo.cloud/HG-SA-2026-001/"
+locale = "en-US"
+# Front-matter dates carry no offset, and Hugo would read them as UTC
+# midnight: a page dated today (local) is then in the future until
+# 02:00 or 03:00 here, and Hugo silently leaves it out of the build.
+timeZone = "Europe/Helsinki"
+title = "HG-SA-2026-001 — Mercurial 7.2.6 security release (4 advisories)"
+copyright = "Copyright © 2026 [Kimmo Suominen](https://kimmo.suominen.com/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)"
+
+enableEmoji = true
+enableRobotsTXT = true
+disableKinds = ["taxonomy", "term"]   # no tags/categories in this site
+
+[module]
+  [[module.imports]]
+    path = "github.com/adityatelange/hugo-PaperMod"
+
+[params]
+  defaultTheme = "auto"        # honour prefers-color-scheme
+  ShowReadingTime = false
+  ShowShareButtons = false
+  ShowBreadCrumbs = false
+  ShowToc = true
+  TocOpen = false
+  UseHugoToc = true
+  ShowCodeCopyButtons = true
+  disableScrollToTop = false
+
+[markup.goldmark.parser.attribute]
+  block = true                 # allow `{.class}` on the line before a block
+
+[markup.highlight]
+  noClasses = false            # let PaperMod's chroma CSS theme code blocks
+
+[markup.tableOfContents]
+  startLevel = 2
+  endLevel = 3
+  ordered = false
+
+[outputs]
+  home = ["HTML", "RSS"]       # keep an RSS feed in case you add updates later

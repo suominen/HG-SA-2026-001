@@ -1,0 +1,374 @@
+#!/bin/sh
+# @(#)$KimmoSuominen$
+#
+# Report, for each tracked Debian suite and source package, the
+# version the suite runs and the tracked advisory ids its changelog
+# names.
+#
+# 20260925  Kimmo Suominen
+#
+
+set -eu
+
+PATH=/bin:/usr/bin:/usr/local/bin:/usr/pkg/bin
+export PATH
+
+PROG="${0##*/}"
+
+SECURITY_URL='https://security-tracker.debian.org'
+PTS_URL='https://tracker.debian.org'
+FTP_URL='https://metadata.ftp-master.debian.org'
+SUITES='sid forky trixie bookworm'
+SOURCES='mercurial'
+IDS="${0%/*}/tracked-ids"
+SECURITY_URL_DEFAULT="${SECURITY_URL}"
+PTS_URL_DEFAULT="${PTS_URL}"
+FTP_URL_DEFAULT="${FTP_URL}"
+
+# Bound every request: the unattended run must not hang on one
+# stalled connection.
+CURL_OPTS='--connect-timeout 15 --max-time 120 --retry 2'
+
+TAB='	'
+
+die()
+{
+    printf '%s: %s\n' "${PROG}" "${*}" 1>&2
+    exit 1
+}
+
+warn()
+{
+    printf '%s: warning: %s\n' "${PROG}" "${*}" 1>&2
+}
+
+# The headless agent may run this helper with any arguments, so they
+# are checked before any request or git call. A base URL must be the
+# real one or a loopback test server, http://127.0.0.1:<port>[/path]:
+# any other would let a run send a request -- and whatever it put in
+# the URL -- to a host outside scripts/fetch-origins.
+check_base_url()
+{
+    local url default rest port path
+    url="${1}"
+    default="${2}"
+
+    if [ "${url}" = "${default}" ]
+    then
+	return 0
+    fi
+
+    case "${url}" in
+    http://127.0.0.1:*)
+	;;
+    *)
+	die "Invalid base URL: ${url}"
+	;;
+    esac
+
+    rest="${url#http://127.0.0.1:}"
+    port="${rest%%/*}"
+    path="${rest#"${port}"}"
+
+    case "${port}" in
+    ''|*[!0-9]*)
+	die "Invalid base URL: ${url}"
+	;;
+    esac
+
+    case "${path}" in
+    *[!A-Za-z0-9._/-]*)
+	die "Invalid base URL: ${url}"
+	;;
+    esac
+
+    # A local server must not redirect a run to some other host.
+    CURL_OPTS="${CURL_OPTS} --max-redirs 0"
+}
+
+# A name that reaches a URL, a git argument, a file name, or a sed
+# program: letters, digits, `.`, `_`, `+`, `-`, and the extra
+# characters in ${3}; never a leading `-` (a git option) or `..`.
+check_name()
+{
+    case "${2}" in
+    ''|-*|*..*|*[!A-Za-z0-9._+${3}-]*)
+	die "Invalid ${1}: ${2}"
+	;;
+    esac
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [-F url] [-i file] [-p sources] [-S url] [-s suites]
+	[-T url]
+
+Print one tab-separated line per tracked suite and source package:
+
+	<suite> <source> <version> <upstream> <ids|->
+
+Versions come from the security tracker's source-package pages, which
+cover both the main and the security archive. <suite> is
+\`<suite>-security\` when the security archive carries a newer version
+than the main archive (it is what hosts install, and where a DSA or
+DLA fix lands first), otherwise the plain suite -- a point release can
+leave the main archive ahead, and when both hold the same version the
+tracker lists only the plain suite. Comparing them takes dpkg, which
+must be on the host (this script sets its own PATH).
+
+<upstream> is the version without its epoch and Debian revision. It
+is for reading only: Debian backports fixes onto old upstream
+versions, so never compare it against the upstream fixed release.
+
+The last column lists the tracked advisory ids (one per line in the
+ids file, default: tracked-ids next to this script) named anywhere in
+that version's changelog (tracker.debian.org, falling back to
+ftp-master's metadata), or \`-\` when none is. A mention is a lead,
+not a verdict: a changelog can also name a CVE as not affecting the
+package, or as left for later. An unreadable changelog prints \`?\`
+and a warning. The security tracker's per-CVE pages stay the
+authority for the verdict.
+
+A suite that does not carry a source prints \`-\` in every field and
+\`absent\` in the last. A suite that carries none of the tracked
+sources (a misspelt or retired suite), a source without a
+security-tracker page, a page that no longer parses, or any failure
+to fetch is an error -- never read as "not in Debian".
+
+Options:
+-F	Base URL of ftp-master metadata (default: ${FTP_URL})
+-h	Show this help
+-i	File listing the tracked ids (default: ${IDS})
+-p	Source packages (default: ${SOURCES})
+-S	Base URL of the security tracker (default: ${SECURITY_URL})
+-s	Suites (default: ${SUITES})
+-T	Base URL of tracker.debian.org (default: ${PTS_URL})
+EOF
+}
+
+# Fetch a URL into a file.  Succeed on a page, fail quietly (status 1)
+# when the page does not exist, and die on anything else, so a network
+# failure never reads as a missing page.
+fetch()
+{
+    local url out code rc
+    url="${1}"
+    out="${2}"
+
+    rc=0
+    code="$(curl -sSL ${CURL_OPTS} -o "${out}" -w '%{http_code}' \
+	"${url}")" || rc=$?
+
+    case "${rc}:${code}" in
+    0:2??)
+	return 0
+	;;
+    0:404)
+	return 1
+	;;
+    *)
+	die "Cannot fetch ${url} (curl status ${rc}, HTTP ${code})"
+	;;
+    esac
+}
+
+# Print "<suite>TAB<version>" rows from a security-tracker
+# source-package page's Available versions table.  The page is one
+# long line; split it at each row first.
+suite_rows()
+{
+    sed 's/<tr>/\
+<tr>/g' "${1}" |
+    sed -n "s|^<tr><td>\\([a-z][a-z]*\\( (security)\\)\\{0,1\\}\\)</td><td>\\([^<]*\\)</td></tr>.*|\\1${TAB}\\3|p"
+}
+
+# Print the one version a suite row gives, or nothing; die if the page
+# lists the row more than once.
+row_version()
+{
+    local rows_file label ver
+    rows_file="${1}"
+    label="${2}"
+
+    ver="$(sed -n "s/^${label}${TAB}//p" "${rows_file}")"
+    case "${ver}" in
+    *"
+"*)
+	die "More than one \`${label}' row for ${rows_file##*/rows-}"
+	;;
+    esac
+    echo "${ver}"
+}
+
+# Print "<label>TAB<version>" for the version a suite runs: the newer
+# of the security archive's and the plain suite's, the security
+# archive's when they are equal.
+suite_version()
+{
+    local rows_file suite sec plain
+    rows_file="${1}"
+    suite="${2}"
+
+    sec="$(row_version "${rows_file}" "${suite} (security)")"
+    plain="$(row_version "${rows_file}" "${suite}")"
+
+    if [ -n "${sec}" ] && [ -n "${plain}" ] && [ "${sec}" != "${plain}" ]
+    then
+	command -v dpkg > /dev/null ||
+	die "dpkg is required to compare ${suite} versions"
+	if dpkg --compare-versions "${plain}" gt "${sec}"
+	then
+	    sec=
+	fi
+    fi
+
+    if [ -n "${sec}" ]
+    then
+	echo "${suite}-security${TAB}${sec}"
+    elif [ -n "${plain}" ]
+    then
+	echo "${suite}${TAB}${plain}"
+    fi
+}
+
+# Print the pool-style directory prefix of a source: its first letter,
+# or its first four for lib* sources.
+pool_prefix()
+{
+    case "${1}" in
+    lib?*)
+	printf '%s\n' "${1}" | cut -c 1-4
+	;;
+    *)
+	printf '%s\n' "${1}" | cut -c 1
+	;;
+    esac
+}
+
+# Fetch a source version's changelog to a file; fail if neither
+# tracker.debian.org nor ftp-master has it.  tracker.debian.org drops
+# the characters it cannot put in a file name (: ~ +) but keeps the
+# epoch's digits (1:10.0p1-7+deb13u2 -> 110.0p1-7deb13u2); ftp-master
+# drops the epoch and keeps the rest, but only covers the main
+# archive, so a security upload is found on tracker.debian.org alone.
+changelog()
+{
+    local src ver out prefix clean
+    src="${1}"
+    ver="${2}"
+    out="${3}"
+
+    prefix="$(pool_prefix "${src}")"
+    clean="$(printf '%s\n' "${ver}" | tr -d ':~+')"
+    fetch "${PTS_URL}/media/packages/${prefix}/${src}/changelog-${clean}" \
+	"${out}" && return 0
+    fetch \
+	"${FTP_URL}/changelogs/main/${prefix}/${src}/${src}_${ver#*:}_changelog" \
+	"${out}"
+}
+
+while getopts F:hi:p:S:s:T: opt
+do
+    case "${opt}" in
+    F)  FTP_URL="${OPTARG}";;
+    h)  usage; exit 0;;
+    i)  IDS="${OPTARG}";;
+    p)  SOURCES="${OPTARG}";;
+    S)  SECURITY_URL="${OPTARG}";;
+    s)  SUITES="${OPTARG}";;
+    T)  PTS_URL="${OPTARG}";;
+    *)  usage 1>&2; exit 2;;
+    esac
+done
+shift $((${OPTIND} - 1))
+
+if [ $# -ne 0 ]
+then
+    usage 1>&2
+    exit 2
+fi
+
+command -v curl > /dev/null ||
+die 'curl is required'
+
+check_base_url "${SECURITY_URL}" "${SECURITY_URL_DEFAULT}"
+check_base_url "${PTS_URL}" "${PTS_URL_DEFAULT}"
+check_base_url "${FTP_URL}" "${FTP_URL_DEFAULT}"
+for v in ${SUITES}
+do
+    check_name suite "${v}" ''
+done
+for v in ${SOURCES}
+do
+    check_name source "${v}" ''
+done
+
+[ -f "${IDS}" ] && [ -r "${IDS}" ] ||
+die "Cannot read ${IDS}"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT INT TERM HUP
+
+pattern_file="${tmp}/ids"
+grep -v -e '^#' -e '^[ 	]*$' "${IDS}" > "${pattern_file}" ||
+die "No ids in ${IDS}"
+
+for src in ${SOURCES}
+do
+    fetch "${SECURITY_URL}/tracker/source-package/${src}" \
+	"${tmp}/page-${src}" ||
+    die "No security-tracker page for ${src}"
+    suite_rows "${tmp}/page-${src}" > "${tmp}/rows-${src}"
+    # Every source the tracker knows is in some suite; no rows at all
+    # means the page layout changed under the parser.
+    [ -s "${tmp}/rows-${src}" ] ||
+    die "Cannot parse the security-tracker page for ${src}"
+done
+
+# A suite none of the sources is in is a misspelt or retired suite,
+# not a suite that happens not to ship them: fail before printing.
+for suite in ${SUITES}
+do
+    found=
+    for src in ${SOURCES}
+    do
+	if [ -n "$(suite_version "${tmp}/rows-${src}" "${suite}")" ]
+	then
+	    found=true
+	fi
+    done
+    ${found:-false} ||
+    die "No tracked source has a ${suite} version: check the suite name"
+done
+
+for suite in ${SUITES}
+do
+    for src in ${SOURCES}
+    do
+	row="$(suite_version "${tmp}/rows-${src}" "${suite}")"
+	if [ -z "${row}" ]
+	then
+	    printf '%s\t%s\t-\t-\tabsent\n' "${suite}" "${src}"
+	    continue
+	fi
+
+	label="${row%%"${TAB}"*}"
+	ver="${row#*"${TAB}"}"
+	upstream="${ver#*:}"
+	upstream="${upstream%-*}"
+
+	if changelog "${src}" "${ver}" "${tmp}/changelog"
+	then
+	    ids="$(grep -o -w -F -f "${pattern_file}" "${tmp}/changelog" |
+		sort -u | paste -s -d , -)"
+	    ids="${ids:--}"
+	else
+	    warn "No changelog for ${src} ${ver}"
+	    ids='?'
+	fi
+
+	printf '%s\t%s\t%s\t%s\t%s\n' \
+	    "${label}" "${src}" "${ver}" "${upstream}" "${ids}"
+    done
+done

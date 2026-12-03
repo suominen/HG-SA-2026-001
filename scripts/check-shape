@@ -1,0 +1,629 @@
+#!/usr/bin/env python3
+# @(#)$KimmoSuominen$
+#
+# Check that a tracker page's per-distro prose and verification log
+# stay within their size budgets, that the rows mirroring another row
+# agree with it, and that tables, prose and log keep their order.
+#
+# 20260927  Kimmo Suominen
+#
+
+import os
+import re
+import sys
+
+PROG = "check-shape"
+
+PARA_MAX = 8     # per-distro paragraph or bullet
+LEAD_MAX = 4     # log entry lead, before its first sub-bullet
+FACT_MAX = 6     # log sub-bullet, or a log entry with no sub-bullets
+
+DEFAULT_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            os.pardir, "site", "content", "_index.md")
+
+# The groups of the tables, in table order: one "upstream <name>" or
+# "distribution <name>" per line, the upstream groups first.
+GROUPS_NAME = "table-groups"
+GROUPS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           GROUPS_NAME)
+KINDS = ("upstream", "distribution")
+
+USAGE = """\
+Usage:\t%(prog)s [-h] [file]
+
+Report every per-distro paragraph or bullet longer than %(para)d source
+lines, every verification-log lead longer than %(lead)d lines, and every
+log sub-bullet (or entry without sub-bullets) longer than %(fact)d lines.
+The per-distro prose is the ### subsections of "## Patch status" or
+"## Distribution status"; the log is "## Verification log".  Only
+bullets are checked in the log; its intro prose is not.  Fenced code
+blocks, HTML comments and blockquotes are skipped, and a bullet's lazy
+or indented continuation lines count toward that bullet.  The file
+defaults to the tracker's own site/content/_index.md.
+
+Report what is out of order, too.  The order is that of the groups
+listed in the file %(groups)s beside this script, one per line as
+"upstream <name>" or "distribution <name>", the upstream groups first;
+blank lines and lines starting with # are skipped.  A Distribution
+cell, a heading or a log entry belongs to a group when it is the
+group's name or starts with it and a space or a comma, and to the
+longest such name -- so a log entry "NixOS security tracker" is
+ordered as NixOS's, wherever its facts come from.  In a distros
+table (a table followed by a "{.distros}" line, its first column the
+Distribution): a Distribution value whose rows
+are not contiguous, one that belongs to no listed group, and a group
+that is listed before the group above it.  A page with a per-distro
+section and no distros table at all is reported, since a table whose
+marker is missing or detached gets none of these checks.  In the
+table of "## Advisories": a row whose first cell names a group listed
+before the one the row above names; case and Markdown markup (` * and
+links) are ignored there, and so are rows naming no group.  In the per-distro
+prose: a ### heading naming a group listed before the one the
+previous such heading names.  In the log: an entry ("- **Name**")
+likewise.  Nothing checks the order of a distribution's releases.
+
+A distros table with a Package column gets three more checks.
+Within a distribution's rows sharing every cell left of the Package
+column, a Package cell that sorts before the one above it is
+reported; sorting ignores case and Markdown markup.  The rows of an
+upstream group are not sorted.  Such a table must also have the
+First fixed, Fixed since and Status columns the next two checks
+read; one that lacks any is reported.
+
+Every via row that disagrees with the row it mirrors is reported.  A
+via row's Status note is exactly "via `pkg`"; the row it mirrors has
+the same cells left of the Package column and `pkg` as its Package
+cell, and is not a via row itself.  The via row must carry that row's
+verdict (the Status cell before any em dash) and its Fixed since, and
+its First fixed must be N/A when the verdict is Fixed and — otherwise.
+A Status cell that says "via" any other way is reported too, so that
+a typo cannot exempt a row.
+
+Likewise every copy row that disagrees with the row it copies.  A
+copy row's Status note ends "built from `pkg`": a package built from
+the same source as `pkg`, without linking it.  It must carry that
+row's Current version, First fixed, Fixed since and verdict, and that
+row's note before its own "built from".  A Status cell that says
+"built from" any other way is reported too.  The row copied is a
+plain one: a copy of a via row or of another copy row is reported.
+
+A row of any distros table with more or fewer cells than the table's
+header is reported, since it cannot be checked.
+
+Each offence is printed as file:line: followed by a description.  Exit
+status is 0 when nothing is wrong, 1 when something is, and 2 on a
+usage or input error, including a page with neither section and a
+missing or malformed %(groups)s.
+""" % {"prog": PROG, "para": PARA_MAX, "lead": LEAD_MAX,
+       "fact": FACT_MAX, "groups": GROUPS_NAME}
+
+DISTRO_HEADINGS = ("## Patch status", "## Distribution status")
+LOG_HEADING = "## Verification log"
+ADVISORIES_HEADING = "## Advisories"
+
+BULLET = re.compile(r"^( *)(?:[-*+]|\d+[.)]) ")
+FENCE = re.compile(r"^ *(```|~~~)")
+BREAKS = ("#", "|", "{", ">")
+
+DASH = " — "                    # em dash: verdict — note
+VIA = re.compile(r"^via (?:`([^`\s]+)`|([^`\s]+))$")
+VIA_WORD = re.compile(r"\bvia\b", re.IGNORECASE)
+PACKAGE = re.compile(r"^`([^`]+)`$")
+BUILT = re.compile(r"^(?:(.*), )?built from `([^`\s]+)`$")
+BUILT_WORDS = re.compile(r"\bbuilt from\b", re.IGNORECASE)
+MARKUP = str.maketrans("", "", "`*[]")
+LINK = re.compile(r"\[([^\]]*)\](?:\[[^\]]*\]|\([^)]*\))")
+ENDS = (" ", ",")               # what may follow a group's name
+ENTRY = re.compile(r"^[-*+] \*\*([^*]+)\*\*")
+MIRROR_COLUMNS = ("Package", "First fixed", "Fixed since", "Status")
+FIXED_VERDICT = ":white_check_mark:"
+DISTROS_MARKER = "{.distros}"
+
+
+def die(message):
+    sys.stderr.write("%s: %s\n" % (PROG, message))
+    sys.exit(2)
+
+
+def normalise(lines):
+    """Return the page with tabs expanded, and with fence lines, fenced
+    content and HTML comments blanked, so that nothing inside them is
+    counted or mistaken for a heading.  Line numbers are preserved."""
+    out = []
+    fence = None
+    comment = False
+    for line in lines:
+        line = line.rstrip("\r").expandtabs(8)
+        match = FENCE.match(line)
+        if fence:
+            if match and match.group(1) == fence:
+                fence = None
+            out.append("")
+        elif match:
+            fence = match.group(1)
+            out.append("")
+        elif comment or line.lstrip().startswith("<!--"):
+            comment = "-->" not in line
+            out.append("")
+        else:
+            out.append(line)
+    return out
+
+
+def sections(lines):
+    """Yield (kind, start, end) line-index ranges for the checked
+    sections: the per-distro ### subsections and the log."""
+    top = [i for i, line in enumerate(lines)
+           if line.startswith("## ")] + [len(lines)]
+    for here, following in zip(top, top[1:]):
+        heading = lines[here]
+        if heading.startswith(DISTRO_HEADINGS):
+            first = next((i for i in range(here + 1, following)
+                          if lines[i].startswith("### ")), following)
+            yield "distro", first, following
+        elif heading.startswith(LOG_HEADING):
+            yield "log", here + 1, following
+
+
+class Block:
+    """A bullet (with its continuation lines) or a prose paragraph."""
+
+    def __init__(self, kind, indent, first):
+        self.kind = kind
+        self.indent = indent
+        self.first = first
+        self.count = 1
+        self.head = 1          # lines before the first child bullet
+        self.children = False
+
+
+def blocks(lines, start, end):
+    """Split a section into Blocks.  Continuation lines, lazy or
+    indented, and paragraphs indented under a bullet after a blank line
+    count toward the innermost open bullet."""
+    out = []
+    open_bullets = []          # stack of Blocks, innermost last
+    para = None
+    blank = False
+    for i in range(start, end):
+        line = lines[i]
+        match = BULLET.match(line)
+        indent = len(line) - len(line.lstrip(" "))
+        if not line.strip():
+            blank = True
+            para = None
+            continue
+        if match:
+            indent = len(match.group(1))
+            while open_bullets and open_bullets[-1].indent >= indent:
+                open_bullets.pop()
+            if open_bullets:
+                parent = open_bullets[-1]
+                if not parent.children:
+                    parent.children = True
+                    parent.head = parent.count
+            block = Block("bullet", indent, i)
+            open_bullets.append(block)
+            out.append(block)
+            para = None
+        elif line.lstrip().startswith(BREAKS):
+            open_bullets = []
+            para = None
+        elif open_bullets and (not blank or indent > 0):
+            while (len(open_bullets) > 1 and blank
+                   and indent < open_bullets[-1].indent + 2):
+                open_bullets.pop()
+            open_bullets[-1].count += 1
+        elif para and not blank:
+            para.count += 1
+        elif indent == 0:
+            open_bullets = []
+            para = Block("para", 0, i)
+            out.append(para)
+        blank = False
+    return out
+
+
+class Groups:
+    """The ordered groups of the tables, read from GROUPS_FILE."""
+
+    def __init__(self, path):
+        self.names = []
+        self.kinds = []
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                text = f.read()
+        except OSError as e:
+            die("%s: %s" % (path, e.strerror))
+        except UnicodeDecodeError as e:
+            die("%s: not UTF-8: %s" % (path, e.reason))
+        for number, line in enumerate(text.split("\n"), 1):
+            words = line.split()
+            if not words or words[0].startswith("#"):
+                continue
+            where = "%s:%d: " % (path, number)
+            kind, name = words[0], " ".join(words[1:])
+            if kind not in KINDS or not name:
+                die(where + "expected `upstream <name>` or "
+                    "`distribution <name>`")
+            if name in self.names:
+                die(where + "%s is listed twice" % name)
+            if kind == KINDS[0] and KINDS[1] in self.kinds:
+                die(where + "upstream group %s follows a distribution"
+                    % name)
+            self.names.append(name)
+            self.kinds.append(kind)
+        if not self.names:
+            die("%s: no groups" % path)
+        self.folded = [sort_key(name) for name in self.names]
+
+    def find(self, text, folded=False):
+        """The position of the group text belongs to: the longest
+        name it equals or starts with, followed by a space or a
+        comma.  None when there is none."""
+        names = self.folded if folded else self.names
+        found = [i for i, name in enumerate(names)
+                 if text == name or text.startswith(
+                     tuple(name + end for end in ENDS))]
+        return max(found, key=lambda i: len(names[i])) if found else None
+
+    def distribution(self, position):
+        return self.kinds[position] == KINDS[1]
+
+
+class Row:
+    """One body row of a distros table."""
+
+    def __init__(self, index, cells, columns):
+        self.index = index
+        self.distro = cells[0]
+        self.mirrors = all(name in columns for name in MIRROR_COLUMNS)
+        self.package = self.pkg = None
+        self.scope = (self.distro,)
+        self.via = self.copy = None
+        self.via_typo = self.copy_typo = False
+        if "Package" in columns:
+            self.package = cells[columns["Package"]]
+            self.scope = tuple(cells[:columns["Package"]])
+            match = PACKAGE.match(self.package)
+            self.pkg = match.group(1) if match else None
+        if not self.mirrors:
+            return
+        self.version = (cells[columns["Current version"]]
+                        if "Current version" in columns else None)
+        self.first = cells[columns["First fixed"]]
+        self.since = cells[columns["Fixed since"]]
+        self.status = cells[columns["Status"]]
+        self.verdict, _, self.note = self.status.partition(DASH)
+        match = VIA.match(self.note)
+        self.via = (match.group(1) or match.group(2)) if match else None
+        self.via_typo = self.via is None and bool(VIA_WORD.search(
+            self.status))
+        match = BUILT.match(self.note)
+        self.copy = match.group(2) if match else None
+        self.own_note = (match.group(1) or "") if match else self.note
+        self.copy_typo = self.copy is None and bool(BUILT_WORDS.search(
+            self.status))
+
+    @property
+    def where(self):
+        return " ".join(self.scope)
+
+    def __str__(self):
+        return "%s — `%s`" % (self.where, self.pkg) if self.pkg else (
+            self.where)
+
+
+def cells_of(line):
+    """The cells of a pipe-table line, with or without the outer
+    pipes, stripped."""
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|"):
+        line = line[:-1]
+    return [c.strip() for c in line.split("|")]
+
+
+def tables(lines):
+    """Yield (header line index, body Rows, short rows, has a Package
+    column, missing columns) of every distros table: a line starting
+    with a pipe, then every following non-blank line holding one (a
+    row may omit its outer pipes), up to the {.distros} marker.
+    Short rows are the (line index, cell count, expected count) of
+    body lines whose cell count differs from the header's, which
+    cannot be checked.  Missing columns are those a table with a
+    Package column needs for the via and copy checks, and lacks."""
+    i = 0
+    while i < len(lines):
+        if not lines[i].lstrip().startswith("|"):
+            i += 1
+            continue
+        start = i
+        while i < len(lines) and lines[i].strip() and "|" in lines[i]:
+            i += 1
+        if i < len(lines) and lines[i].strip() == DISTROS_MARKER:
+            header = cells_of(lines[start])
+            columns = {name: n for n, name in reversed(
+                list(enumerate(header)))}
+            rows, short = [], []
+            for j in range(start + 2, i):
+                cells = cells_of(lines[j])
+                if len(cells) == len(header):
+                    rows.append(Row(j, cells, columns))
+                else:
+                    short.append((j, len(cells), len(header)))
+            packages = columns.get("Package", 0) > 0
+            missing = [name for name in MIRROR_COLUMNS
+                       if packages and name not in columns]
+            yield start, rows, short, packages, missing
+
+
+def via_offences(rows):
+    """Yield (line index, description) for every via row that does
+    not mirror the row of the package it names, and every row whose
+    Status says "via" in any other form."""
+    for row in rows:
+        if row.via_typo:
+            yield row.index, "via row %s: status note `%s` is not of " \
+                "the form via `pkg`" % (row, row.note or row.status)
+        if row.via is None:
+            continue
+        base = next((r for r in rows if r.scope == row.scope
+                     and r.pkg == row.via), None)
+        prefix = "via row %s: " % row
+        if base is None:
+            yield row.index, prefix + "no `%s` row for %s" % (
+                row.via, row.where)
+            continue
+        if base.via is not None:
+            yield row.index, prefix + (
+                "the `%s` row is itself a via row" % row.via)
+            continue
+        if row.verdict != base.verdict:
+            yield row.index, prefix + (
+                "status `%s` differs from the `%s` row's `%s`" % (
+                    row.verdict, row.via, base.verdict))
+        if row.since != base.since:
+            yield row.index, prefix + (
+                "Fixed since %s differs from the `%s` row's %s" % (
+                    row.since, row.via, base.since))
+        want = "N/A" if base.verdict.startswith(FIXED_VERDICT) else "—"
+        if row.first != want:
+            yield row.index, prefix + (
+                "First fixed is %s, expected %s" % (row.first, want))
+
+
+def copy_offences(rows):
+    """Yield (line index, description) for every copy row that
+    differs from the row of the package it is built from."""
+    for row in rows:
+        if row.copy_typo:
+            yield row.index, "copy row %s: status note `%s` does not " \
+                "end built from `pkg`" % (row, row.note or row.status)
+        if row.copy is None:
+            continue
+        base = next((r for r in rows if r.scope == row.scope
+                     and r.pkg == row.copy and r is not row), None)
+        prefix = "copy row %s: " % row
+        if base is None:
+            yield row.index, prefix + "no `%s` row for %s" % (
+                row.copy, row.where)
+            continue
+        for what, mine, theirs in (
+                ("Current version", row.version, base.version),
+                ("First fixed", row.first, base.first),
+                ("Fixed since", row.since, base.since),
+                ("status", row.verdict, base.verdict),
+                ("status note", row.own_note, base.note)):
+            if mine != theirs:
+                yield row.index, prefix + (
+                    "%s %s differs from the `%s` row's %s" % (
+                        what, mine or "(none)", row.copy,
+                        theirs or "(none)"))
+
+
+def sort_key(text):
+    """text without its Markdown markup (a link keeps its text only),
+    case folded."""
+    return LINK.sub(r"\1", text).translate(MARKUP).casefold()
+
+
+def runs(rows, key):
+    """Split rows into lists of consecutive rows sharing key(row)."""
+    out = []
+    for row in rows:
+        if out and key(out[-1][0]) == key(row):
+            out[-1].append(row)
+        else:
+            out.append([row])
+    return out
+
+
+def misplaced(items):
+    """Yield (line index, name, name above) for every item of (line
+    index, group position, name) triples whose group is listed before
+    the group of the item above it."""
+    for (_, before, above), (index, position, name) in zip(
+            items, items[1:]):
+        if position < before:
+            yield index, name, above
+
+
+def table_order_offences(rows, packages, groups):
+    """Yield (line index, description) for every group and row of a
+    distros table that is out of order."""
+    seen = set()
+    found = []
+    for members in runs(rows, lambda r: r.distro):
+        index, distro = members[0].index, members[0].distro
+        if distro in seen:
+            yield index, "order: the rows of %s are not contiguous" % (
+                distro)
+            continue
+        seen.add(distro)
+        position = groups.find(distro)
+        if position is None:
+            yield index, "order: %s belongs to no group of %s" % (
+                distro, GROUPS_NAME)
+            continue
+        found.append((index, position, groups.names[position]))
+        if not packages or not groups.distribution(position):
+            continue
+        for release in runs(members, lambda r: r.scope):
+            for (above, row) in zip(release, release[1:]):
+                if sort_key(row.package) < sort_key(above.package):
+                    yield row.index, "order: %s — package %s sorts " \
+                        "before %s" % (row.where, row.package,
+                                       above.package)
+    for index, name, above in misplaced(found):
+        yield index, "order: group %s belongs before %s" % (name, above)
+
+
+def advisory_order_offences(lines, groups):
+    """Yield (line index, description) for every row of the
+    Advisories table that is out of order."""
+    start = next((i for i, line in enumerate(lines)
+                  if line.startswith(ADVISORIES_HEADING)), None)
+    if start is None:
+        return
+    i = start + 1
+    while i < len(lines) and not lines[i].startswith("## ") and (
+            not lines[i].lstrip().startswith("|")):
+        i += 1
+    names = []
+    while i < len(lines) and lines[i].strip() and "|" in lines[i]:
+        names.append((i, cells_of(lines[i])[0]))
+        i += 1
+    found = []
+    for index, name in names[2:]:
+        position = groups.find(sort_key(name), folded=True)
+        if position is not None:
+            found.append((index, position, name))
+    for index, name, above in misplaced(found):
+        yield index, "order: advisory row %s belongs before %s" % (
+            name, above)
+
+
+def named_order_offences(items, what, groups):
+    """Yield (line index, description) for every item of (line index,
+    text) pairs naming a group listed before the one the previous
+    such item names."""
+    found = []
+    for index, text in items:
+        position = groups.find(text)
+        if position is not None:
+            found.append((index, position, groups.names[position]))
+    for index, name, above in misplaced(found):
+        yield index, "order: %s %s belongs before %s" % (what, name, above)
+
+
+def heading_order_offences(lines, start, end, groups):
+    """Yield (line index, description) for every ### heading that is
+    out of order."""
+    return named_order_offences(
+        [(i, lines[i][4:].strip()) for i in range(start, end)
+         if lines[i].startswith("### ")], "section", groups)
+
+
+def log_order_offences(lines, start, end, groups):
+    """Yield (line index, description) for every log entry that is
+    out of order."""
+    items = []
+    for i in range(start, end):
+        match = ENTRY.match(lines[i])
+        if match:
+            items.append((i, match.group(1).rstrip(":.,")))
+    return named_order_offences(items, "log entry", groups)
+
+
+def offences(lines, groups):
+    """Yield (line index, description) for every row that cannot be
+    read, every via or copy row that disagrees with its base row,
+    everything out of order, and every block over budget."""
+    found = False
+    for header, rows, short, packages, missing in tables(lines):
+        found = True
+        for name in missing:
+            yield header, "table has a Package column but no %s " \
+                "column" % name
+        for index, count, expected in short:
+            yield index, "row has %d cells, expected %d" % (
+                count, expected)
+        for offence in via_offences(rows):
+            yield offence
+        for offence in copy_offences(rows):
+            yield offence
+        for offence in table_order_offences(rows, packages, groups):
+            yield offence
+    if not found:
+        for index, line in enumerate(lines):
+            if line.startswith(DISTRO_HEADINGS):
+                yield index, "no table of the page is directly " \
+                    "followed by a %s line" % DISTROS_MARKER
+    for offence in advisory_order_offences(lines, groups):
+        yield offence
+    for kind, start, end in sections(lines):
+        if kind == "distro":
+            order = heading_order_offences(lines, start, end, groups)
+        else:
+            order = log_order_offences(lines, start, end, groups)
+        for offence in order:
+            yield offence
+    for kind, start, end in sections(lines):
+        for block in blocks(lines, start, end):
+            if kind == "distro":
+                limit, count = PARA_MAX, block.count
+                what = "paragraph" if block.kind == "para" else "bullet"
+            elif block.kind != "bullet":
+                continue
+            elif block.indent == 0 and block.children:
+                limit, count, what = LEAD_MAX, block.head, "log lead"
+            elif block.indent == 0:
+                limit, count, what = FACT_MAX, block.count, "log entry"
+            else:
+                limit, count = FACT_MAX, block.count
+                what = "log sub-bullet"
+            if count > limit:
+                yield block.first, "%s is %d lines (limit %d): %s" % (
+                    what, count, limit, lines[block.first].strip()[:50])
+
+
+def parse_args(argv):
+    if argv and argv[0] == "--":
+        argv = argv[1:]
+    elif argv and argv[0] in ("-h", "--help"):
+        sys.stdout.write(USAGE)
+        sys.exit(0)
+    elif argv and argv[0].startswith("-"):
+        sys.stderr.write("%s: unknown option: %s\n" % (PROG, argv[0]))
+        sys.stderr.write(USAGE)
+        sys.exit(2)
+    if len(argv) > 1:
+        sys.stderr.write(USAGE)
+        sys.exit(2)
+    return argv[0] if argv else DEFAULT_PAGE
+
+
+def main(argv):
+    path = parse_args(argv)
+    groups = Groups(GROUPS_FILE)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = normalise(f.read().split("\n"))
+    except OSError as e:
+        die("%s: %s" % (path, e.strerror))
+    except UnicodeDecodeError as e:
+        die("%s: not UTF-8: %s" % (path, e.reason))
+    if not any(True for _ in sections(lines)):
+        die("%s: no %s or %s section" % (
+            path, " / ".join(DISTRO_HEADINGS), LOG_HEADING))
+    found = 0
+    for index, description in offences(lines, groups):
+        sys.stdout.write("%s:%d: %s\n" % (path, index + 1, description))
+        found += 1
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

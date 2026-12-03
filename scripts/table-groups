@@ -1,0 +1,26 @@
+# The groups of the tracker's tables, in table order: one
+# "upstream <name>" or "distribution <name>" per line, the upstream
+# groups first. Blank lines and lines starting with `#` are skipped.
+#
+# scripts/check-shape (`make check`, the auto-update agent and its
+# wrapper) reads this file and fails when a table's groups, the ###
+# sections or the verification-log entries come in another order, or
+# when a Distribution cell belongs to no group listed here. A cell,
+# heading or entry belongs to a group when it is the group's name or
+# starts with it and a space ("Debian 13 (trixie)" is Debian's).
+#
+# Keep the list in step with the Patch status table: add a group
+# here in the same change that adds its rows.
+#
+# Mercurial, the only upstream group, comes first; the distributions
+# are alphabetical regardless of case, which
+# tests/test_table_groups.py holds this file to.
+
+upstream Mercurial
+
+distribution Debian
+distribution FreeBSD ports
+distribution NixOS
+distribution nixpkgs
+distribution OpenBSD ports
+distribution pkgsrc

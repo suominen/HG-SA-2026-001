@@ -1,0 +1,22 @@
+{{- /* Collapsible disclosure for content sections (e.g. the
+       verification log). Goldmark `unsafe` is off, so raw <details>
+       in the Markdown would be stripped; this shortcode emits it and
+       renders the inner Markdown itself. A string rendered on its
+       own does not see the page's link reference definitions
+       (`[id]: url` lines), so they are appended to the inner
+       Markdown first; a `[text][id]` link inside the block then
+       resolves like one outside it. The pattern takes a one-line
+       definition -- label, colon, destination, optional quoted or
+       parenthesised title -- so a look-alike in a code fence is not
+       picked up; a definition split over two lines is the one shape
+       it cannot see, so keep each on one line. Each definition goes
+       in a paragraph of its own: one that fails to parse then leaks
+       only itself. */ -}}
+{{- $inner := .Inner -}}
+{{- with findRE `(?m)^ {0,3}\[(?:[^\]\\]|\\.)+\]:[ \t]*\S+(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$` .Page.RawContent -}}
+{{- $inner = printf "%s\n\n%s\n" $inner (delimit . "\n\n") -}}
+{{- end -}}
+<details{{ if .Get "open" }} open{{ end }}>
+  <summary>{{ .Get "summary" | default "Details" }}</summary>
+  {{ $inner | .Page.RenderString (dict "display" "block") }}
+</details>

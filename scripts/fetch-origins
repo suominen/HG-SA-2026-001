@@ -1,0 +1,33 @@
+# Origins the headless auto-update agent may contact: scripts/fetch
+# refuses any other (including as a redirect hop), and the wrapper
+# grants WebFetch only for these hosts. One scheme://host[:port] per
+# line, matched exactly -- no wildcards, no paths. Lines starting with
+# `#` are comments.
+#
+# Keep this to the sources the CLAUDE.md recipes read. A host listed
+# here can receive whatever the agent puts in a URL, so add a vendor's
+# advisory site only when a recipe needs it, and drop the sections
+# this tracker has no rows for.
+
+# Upstream Mercurial: the advisory index and release notes; PyPI's
+# JSON API for the releases and their upload times
+https://www.mercurial-scm.org
+https://pypi.org
+
+# CVE lookups, for the day the advisories get CVE ids
+https://cveawg.mitre.org
+
+# Debian
+https://security-tracker.debian.org
+https://snapshot.debian.org
+https://tracker.debian.org
+
+# NixOS (channels.nixos.org redirects to releases.nixos.org)
+https://channels.nixos.org
+https://releases.nixos.org
+
+# OpenBSD: the 8.0 package indexes, and the CVS web for a port's
+# files on the OPENBSD_8_0 branch (the git mirror has no release
+# branches)
+https://cdn.openbsd.org
+https://cvsweb.openbsd.org

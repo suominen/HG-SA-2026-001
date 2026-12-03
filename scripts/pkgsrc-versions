@@ -1,0 +1,794 @@
+#!/bin/sh
+# @(#)$KimmoSuominen$
+#
+# Report the installed package identifier, and the tracked advisory
+# ids its patches name, for the tracked Mercurial packages on the
+# tracked pkgsrc branches.
+#
+# 20260721  Kimmo Suominen
+#
+
+set -eu
+
+PATH=/bin:/usr/bin:/usr/local/bin:/usr/pkg/bin
+export PATH
+
+# The clone named by -r is read, never fetched into, and its own
+# config must not decide what git runs. GIT_NO_LAZY_FETCH stops a
+# partial clone fetching a missing object (which runs the configured
+# upload-pack); GIT_ALLOW_PROTOCOL=none refuses every transport even
+# where the repository's config allows one, on a git too old for the
+# first; GIT_NO_REPLACE_OBJECTS keeps a refs/replace entry from
+# turning a file read into a commit display (see the *_git wrapper).
+GIT_NO_LAZY_FETCH=1
+GIT_ALLOW_PROTOCOL=none
+GIT_NO_REPLACE_OBJECTS=1
+export GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL GIT_NO_REPLACE_OBJECTS
+
+PROG="${0##*/}"
+
+PKGSRC="${HOME}/src/netbsd/pkgsrc"
+BRANCHES='origin/trunk origin/pkgsrc-2026Q3'
+PACKAGES='devel/py-mercurial'
+IDS="${0%/*}/tracked-ids"
+
+die()
+{
+    printf '%s: %s\n' "${PROG}" "${*}" 1>&2
+    exit 1
+}
+
+warn()
+{
+    printf '%s: warning: %s\n' "${PROG}" "${*}" 1>&2
+}
+
+# The headless agent may run this helper with any arguments, so a name
+# that reaches a git argument or a file name is checked before any git
+# call: letters, digits, `.`, `_`, `+`, `-`, and the extra characters
+# in ${3}; never a leading `-` (a git option), a leading `/` (an
+# absolute path: never valid after `rev:`, as a pathspec, or in a
+# ref), or `..`.
+check_name()
+{
+    case "${2}" in
+    ''|-*|/*|*..*|*[!A-Za-z0-9._+${3}-]*)
+	die "Invalid ${1}: ${2}"
+	;;
+    esac
+}
+
+# Run a read-only git command in the clone (see the GIT_* settings
+# above). Files are read with `cat-file blob`, never `show`: shown as
+# a diff, an object can run the repository's textconv driver or its
+# gpg.program. The -c settings back that up for anything that does
+# display a commit.
+pkgsrc_git()
+{
+    git -c protocol.allow=never -c core.fsmonitor=false \
+	-c log.showSignature=false -C "${PKGSRC}" "${@}"
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [-b branches] [-i file] [-p packages] [-r repo]
+
+Print one tab-separated line per tracked pkgsrc branch and package:
+
+	<branch> <package> <identifier> <ids|->
+
+The identifier is what \`pkg_info -e\` reports on a host, which is not
+always DISTNAME: a package may override PKGNAME, so its identifier
+need not be DISTNAME; a set PKGREVISION appends nbN. Reading
+DISTNAME alone records a package name that no host will ever print.
+A PKGNAME shape this script does not understand prints \`?\`.
+
+The Makefile is read together with the package's own Makefile.common
+and options.mk and any ../../<category>/<package>/Makefile.common it
+includes, inlined in place one level deep, and with the
+Makefile.version that the Makefile or such an inlined Makefile.common
+includes from its own directory (devel/git's). Any other include may set
+the identifier behind the script's back (lang/ruby/gem.mk prefixes
+PKGNAME, for one), so each is read, with what it includes in turn:
+if any of it assigns DISTNAME, PKGNAME, PKGREVISION, or a variable
+they refer to, or cannot be read, the identifier prints \`?\`. Only
+buildlink3.mk files, mk/bsd.{prefs,fast.prefs,options,pkg}.mk, and
+mk/compiler.mk are trusted unread. An identifier variable assigned
+inside a .if/.for block or with != or += prints \`?\` too.
+\`?\` means "read the Makefile yourself", never "not packaged".
+
+PKGREVISION bumps for many reasons besides security patches, so the
+last column separately lists the tracked advisory ids (one per line
+in the ids file, default: tracked-ids next to this script) that the
+package's patches/ directory names, in a file name or a patch body,
+or \`-\` when none is.
+
+A tracked quarterly branch the clone does not have yet -- one NetBSD
+has not cut -- prints \`-\` for the identifier and \`absent\` in the
+last column instead of failing, so the row can exist ahead of the
+branch. A missing origin/trunk, or a package missing from a branch
+that exists, is an error: the clone is not what it should be. A
+clone not fetched in the last 24 hours draws a warning, since every
+row may then be stale.
+
+The clone is read through its origin/... refs and is never fetched
+here; refresh it yourself, or let the auto-update wrapper do it.
+
+Options:
+-b	Branches to read (default: ${BRANCHES})
+-h	Show this help
+-i	File listing the tracked ids (default: ${IDS})
+-p	Package paths to read (default: ${PACKAGES})
+-r	Path to the local pkgsrc clone (default: ${PKGSRC})
+EOF
+}
+
+# Print the value of a Makefile variable, or nothing when unset.  The
+# last assignment wins, as in make itself: a pullup can leave the old
+# DISTNAME line in place above the new one (pkgsrc-2026Q2's nginx
+# 1.30.4, ticket #7207), and reading the first hides the update.  A
+# ?= assignment only sets a variable not already set above it
+# (emulators/qemu's QEMU_VERSION?= in its Makefile.common).  An
+# assignment this cannot evaluate -- inside a .if or .for block, or a
+# != or += -- prints ${?}, which every caller reports as unknown.
+makevar()
+{
+    local mk var
+    mk="${1}"
+    var="${2}"
+
+    printf '%s\n' "${mk}" |
+    awk -v var="${var}" '
+	/^\.[ \t]*(if|for)/ { depth++; next }
+	/^\.[ \t]*end(if|for)/ { if (depth > 0) depth--; next }
+	match($0, "^" var "[ \t]*[?:!+]?=") {
+	    op = substr($0, RSTART + RLENGTH - 2, 1)
+	    if (depth > 0 || op == "!" || op == "+")
+		unknown = 1
+	    if (op == "?" && set)
+		next
+	    val = substr($0, RSTART + RLENGTH)
+	    sub(/^[ \t]*/, "", val)
+	    sub(/#.*/, "", val)
+	    sub(/[ \t].*/, "", val)
+	    # := expands at assignment time, which last-wins cannot model.
+	    if (op == ":" && val ~ /\$/)
+		unknown = 1
+	    set = 1
+	}
+	END { print (unknown ? "${?}" : val) }'
+}
+
+# Print the repository paths an include of ${1}, from a file in
+# directory ${2} on branch ${3}, may name, one per line, or `-` when
+# they cannot be worked out.  A leading variable, as in
+# lang/python/pyversion.mk's "${PYPKGSRCDIR}/platname.mk", stands for
+# every file in the tree with that tail, so all of them are candidates.
+resolve_include()
+{
+    local path dir branch res tail
+    path="${1}"
+    dir="${2}"
+    branch="${3}"
+
+    case "${path}" in
+    ''|*'<'*)
+	echo '-'
+	return 0
+	;;
+    '${.CURDIR}'/*|'${'*PKGSRCDIR'}'/*|'${'*PKGDIR'}'/*|\
+    '${_PKGSRC_TOPDIR}'/*)
+	# Only a variable naming a directory inside the tree; one like
+	# ${WRKSRC} points outside it, where no candidate is the file.
+	tail="${path##*'}'}"
+	case "${tail}" in
+	/*/*|/*)
+	    ;;
+	*)
+	    echo '-'
+	    return 0
+	    ;;
+	esac
+	case "${tail}" in
+	*'$'*|*..*)
+	    echo '-'
+	    return 0
+	    ;;
+	esac
+	if [ ! -s "${tmp}/tree" ] || [ "$(head -n 1 "${tmp}/tree")" != "${branch}" ]
+	then
+	    { echo "${branch}"; pkgsrc_git ls-tree -r --name-only \
+		"${branch}"; } > "${tmp}/tree" ||
+	    die "Cannot list ${branch}"
+	fi
+	res="$(sed 1d "${tmp}/tree" | grep -F -e "${tail}" |
+	    while IFS= read -r res
+	    do
+		case "${res}" in
+		*"${tail}")
+		    printf '%s\n' "${res}"
+		    ;;
+		esac
+	    done)"
+	printf '%s\n' "${res:--}"
+	return 0
+	;;
+    *'$'*)
+	# Any other variable, leading or not.
+	echo '-'
+	return 0
+	;;
+    ../../*)
+	res="${path#../../}"
+	;;
+    */*)
+	echo '-'
+	return 0
+	;;
+    *)
+	res="${dir}/${path}"
+	;;
+    esac
+
+    case "${res}" in
+    *..*)
+	echo '-'
+	return 0
+	;;
+    esac
+    printf '%s\n' "${res}"
+}
+
+# Succeed for the framework includes trusted not to set the identifier
+# and not worth scanning: they pull in most of mk/, where bsd.pkg.mk
+# supplies the PKGNAME?= ${DISTNAME} default this script already
+# applies.  mk/compiler.mk only picks the compiler; its
+# "compiler/${_compiler_}.mk" include has a mid-path variable that no
+# candidate rule resolves, so scanning it would make every package that
+# includes it (devel/git-base) unknown.
+trusted_include()
+{
+    case "${1#../../}" in
+    */buildlink3.mk|mk/*.buildlink3.mk|mk/bsd.prefs.mk|\
+    mk/bsd.fast.prefs.mk|mk/bsd.options.mk|mk/bsd.pkg.mk|mk/compiler.mk)
+	return 0
+	;;
+    esac
+    return 1
+}
+
+# Succeed when the include at repository path ${2} on branch ${1} --
+# or anything it includes in turn, ${3} levels down so far -- may
+# assign a variable matched by ${names} (lang/ruby/gem.mk reaches a
+# PKGNAME?= through modules.mk), or cannot be read to find out.
+# Trusted framework includes are not followed, and each file is read
+# once per row.
+include_sets()
+{
+    local branch path depth dir line inc res
+    branch="${1}"
+    path="${2}"
+    depth="${3}"
+
+    [ "${depth}" -le 8 ] ||
+    return 0
+    if grep -q -x -F -e "${path}" "${tmp}/visited"
+    then
+	return 1
+    fi
+    printf '%s\n' "${path}" >> "${tmp}/visited"
+
+    # Not on the branch: make would fail or, for an optional include,
+    # read nothing -- unknown either way.  Unreadable is a broken clone.
+    pkgsrc_git cat-file -e "${branch}:${path}" 2> /dev/null ||
+    return 0
+    pkgsrc_git cat-file blob "${branch}:${path}" \
+	> "${tmp}/scan.${depth}" 2> /dev/null ||
+    die "Cannot read ${path} on ${branch}"
+    if grep -q -E "^(${names})[ 	]*[?:!+]?=" "${tmp}/scan.${depth}"
+    then
+	return 0
+    fi
+
+    dir="${path%/*}"
+    grep -E '^\.[ 	]*[-sd]?include[ 	]' "${tmp}/scan.${depth}" \
+	> "${tmp}/incs.${depth}" ||
+    true
+    while IFS= read -r line
+    do
+	inc="$(printf '%s\n' "${line}" |
+	    sed -n 's/^\.[ 	]*[-sd]\{0,1\}include[ 	][ 	]*"\([^"]*\)".*/\1/p')"
+	trusted_include "${inc}" &&
+	continue
+	resolve_include "${inc}" "${dir}" "${branch}" \
+	    > "${tmp}/res.${depth}"
+	while IFS= read -r res
+	do
+	    [ "${res}" != - ] ||
+	    return 0
+	    trusted_include "${res}" &&
+	    continue
+	    if include_sets "${branch}" "${res}" $((depth + 1))
+	    then
+		return 0
+	    fi
+	done < "${tmp}/res.${depth}"
+    done < "${tmp}/incs.${depth}"
+    return 1
+}
+
+# Print, as an ERE alternation, the identifier variables and every
+# variable their values refer to, transitively: DISTNAME's
+# ${QEMU_VERSION} makes QEMU_VERSION one too.
+identifier_names()
+{
+    local mk names todo name val ref
+    mk="${1}"
+
+    names=' DISTNAME PKGNAME PKGREVISION '
+    todo='DISTNAME PKGNAME PKGREVISION'
+    while [ -n "${todo}" ]
+    do
+	name="${todo%% *}"
+	case "${todo}" in
+	*' '*)
+	    todo="${todo#* }"
+	    ;;
+	*)
+	    todo=''
+	    ;;
+	esac
+	val="$(makevar "${mk}" "${name}")"
+	for ref in $(printf '%s\n' "${val}" |
+	    grep -o '\${[A-Za-z0-9_][A-Za-z0-9_]*' |
+	    sed 's/^..//')
+	do
+	    case "${names}" in
+	    *" ${ref} "*)
+		;;
+	    *)
+		names="${names}${ref} "
+		todo="${todo:+${todo} }${ref}"
+		;;
+	    esac
+	done
+    done
+
+    names="${names# }"
+    names="${names% }"
+    printf '%s\n' "${names}" | sed 's/ /|/g'
+}
+
+# Append the lines of file ${1} to ${tmp}/expanded, inlining the
+# package-local makefiles it includes in place, so assignments on
+# either side of an include keep make's order.  ${2} is the branch,
+# ${3} the package, ${4} the nesting level of ${1} (0 for the
+# package's Makefile, 1 for a Makefile.common or options.mk inlined
+# from it, 2 for an inlined Makefile.version), and ${5} the directory
+# ${1} lives in.
+#
+# At the top level, the package's own Makefile.common and options.mk
+# and any ../../<category>/<package>/Makefile.common are inlined:
+# that is where pkgsrc shares DISTNAME and the version between related
+# packages (emulators/qemu).  A Makefile.version that the Makefile or
+# such an inlined file includes from its own directory is inlined too
+# (devel/git-base: PKGNAME in the Makefile, DISTNAME in
+# devel/git/Makefile.common, GIT_VERSION in devel/git/Makefile.version
+# beside it).  Inlining stops there: an inlined Makefile.version is a
+# leaf.  Every other include is listed in ${tmp}/unknown by repository path,
+# or as `-` when its path cannot be resolved, for include_sets to
+# check once the identifier's variables are known.  An inlined file
+# that cannot be read is an error: the identifier could come from it.
+expand_file()
+{
+    local file branch pkg nested dir line path res
+
+    file="${1}"
+    branch="${2}"
+    pkg="${3}"
+    nested="${4}"
+    dir="${5}"
+
+    while IFS= read -r line || [ -n "${line}" ]
+    do
+	printf '%s\n' "${line}" >> "${tmp}/expanded"
+
+	# Not every line mentioning "include" is an include directive.
+	case "${line}" in
+	.*include*)
+	    ;;
+	*)
+	    continue
+	    ;;
+	esac
+	if ! printf '%s\n' "${line}" |
+	    grep -q '^\.[ 	]*[-sd]\{0,1\}include[ 	]'
+	then
+	    continue
+	fi
+
+	path="$(printf '%s\n' "${line}" |
+	    sed -n 's/^\.[ 	]*[-sd]\{0,1\}include[ 	][ 	]*"\([^"]*\)".*/\1/p')"
+	trusted_include "${path}" &&
+	continue
+	res="$(resolve_include "${path}" "${dir}" "${branch}")"
+
+	case "${nested}:${res}" in
+	*"
+"*)
+	    # Several candidates: never inlined, all checked.
+	    printf '%s\n' "${res}" >> "${tmp}/unknown"
+	    continue
+	    ;;
+	*:-)
+	    echo '-' >> "${tmp}/unknown"
+	    continue
+	    ;;
+	[01]:"${dir}/Makefile.version")
+	    inline_file "${line}" "${res}" "${branch}" "${pkg}" 2
+	    continue
+	    ;;
+	0:"${pkg}/Makefile.common"|0:"${pkg}/options.mk"|\
+	0:[!/]*/[!/]*/Makefile.common)
+	    # In a case pattern * also matches /, hence the second test.
+	    case "${res}" in
+	    */*/*/*)
+		;;
+	    *)
+		inline_file "${line}" "${res}" "${branch}" "${pkg}" 1
+		continue
+		;;
+	    esac
+	    ;;
+	esac
+
+	trusted_include "${res}" ||
+	printf '%s\n' "${res}" >> "${tmp}/unknown"
+    done < "${file}"
+}
+
+# Inline the file ${2}, named by the include line ${1}, from branch
+# ${3} for package ${4} at nesting level ${5} (see expand_file).  Each
+# level reads its own copy, since the level above is still reading
+# its file when this one starts.  An inlined file that cannot be read
+# is an error, unless the include is optional and the branch lacks
+# the file: make reads nothing then, and so does this.
+inline_file()
+{
+    local line res branch pkg level err
+    line="${1}"
+    res="${2}"
+    branch="${3}"
+    pkg="${4}"
+    level="${5}"
+
+    if printf '%s\n' "${line}" |
+	grep -q '^\.[ 	]*[-sd]include' &&
+	! pkgsrc_git cat-file -e "${branch}:${res}" 2> /dev/null
+    then
+	return 0
+    fi
+    if ! pkgsrc_git cat-file blob "${branch}:${res}" \
+	> "${tmp}/include.${level}" 2> "${tmp}/errors"
+    then
+	err="$(sed -n 1p "${tmp}/errors")"
+	die "Cannot read ${res} on ${branch}: ${err}"
+    fi
+    expand_file "${tmp}/include.${level}" "${branch}" "${pkg}" \
+	"${level}" "${res%/*}"
+}
+
+# Print the Makefile of ${2} on branch ${1} with its package-local
+# includes inlined (see expand_file); ${tmp}/unknown ends up non-empty
+# when an include was left unread.
+read_makefile()
+{
+    local branch pkg
+    branch="${1}"
+    pkg="${2}"
+
+    pkgsrc_git cat-file blob "${branch}:${pkg}/Makefile" \
+	> "${tmp}/Makefile" 2> /dev/null ||
+    die "Cannot read ${pkg}/Makefile on ${branch}"
+
+    : > "${tmp}/expanded"
+    : > "${tmp}/unknown"
+    : > "${tmp}/visited"
+    expand_file "${tmp}/Makefile" "${branch}" "${pkg}" 0 "${pkg}"
+    cat "${tmp}/expanded"
+}
+
+# Expand the plain ${NAME} references in ${1} from the Makefile text
+# in ${2}, innermost-last, as make would.  A reference to an unset
+# variable, or one with modifiers, is left in place for the caller to
+# report as unknown; the pass limit stops a self-referencing variable
+# from looping.
+expand_vars()
+{
+    local val mk name ref sub pass
+    val="${1}"
+    mk="${2}"
+
+    pass=0
+    while [ "${pass}" -lt 10 ]
+    do
+	pass=$((pass + 1))
+	name="$(printf '%s\n' "${val}" |
+	    sed -n 's/^[^$]*\${\([A-Za-z0-9_][A-Za-z0-9_]*\)}.*/\1/p')"
+	[ -n "${name}" ] || break
+	sub="$(makevar "${mk}" "${name}")"
+	[ -n "${sub}" ] || break
+	ref="\${${name}}"
+	val="${val%%"${ref}"*}${sub}${val#*"${ref}"}"
+    done
+
+    printf '%s\n' "${val}"
+}
+
+# Expand the DISTNAME-based PKGNAME forms pkgsrc commonly uses: none, a
+# bare ${DISTNAME}, or one ":S/old/new/" (optionally "/1") over DISTNAME,
+# applied as make does -- to the first literal match, not a regex.
+# Any other form built on DISTNAME (chained modifiers, other variables)
+# is reported as unknown rather than guessed at, so a new shape surfaces as a
+# visible "?" instead of a wrong identifier.
+expand_pkgname()
+{
+    local pkgname distname body old new pre post
+
+    pkgname="${1}"
+    distname="${2}"
+
+    case "${pkgname}" in
+    ''|'${DISTNAME}')
+	printf '%s\n' "${distname}"
+	return 0
+	;;
+    '${DISTNAME:S/'*'/}'|'${DISTNAME:S/'*'/1}')
+	body="${pkgname#'${DISTNAME:S/'}"
+	body="${body%'}'}"
+	# Drop the count, then the closing separator: "-src//1" is
+	# "-src//" and then "-src/", an empty replacement, not "-src".
+	body="${body%1}"
+	body="${body%/}"
+	case "${body}" in
+	*/*)
+	    ;;
+	*)
+	    echo '?'
+	    return 0
+	    ;;
+	esac
+	old="${body%%/*}"
+	new="${body#*/}"
+	;;
+    *)
+	echo '?'
+	return 0
+	;;
+    esac
+
+    # A ^ or $ anchor and a & in the replacement mean something to make
+    # that a literal substitution would get wrong (sysutils/libgamin's
+    # :S/^gamin/lib&/), so they are unknown too.
+    case "${old}:${new}" in
+    :*|*/*|*:*:*|*'$'*|'^'*|*'&'*|*'\'*)
+	echo '?'
+	return 0
+	;;
+    esac
+
+    pre="${distname%%"${old}"*}"
+    if [ "${pre}" = "${distname}" ]
+    then
+	printf '%s\n' "${distname}"
+	return 0
+    fi
+    post="${distname#*"${old}"}"
+    printf '%s\n' "${pre}${new}${post}"
+}
+
+# Print the tracked ids a package's patches name, comma-separated, or
+# `-`.  pkgsrc names the id in the patch header far more often than
+# in the file name, so both are searched.  -w keeps CVE-2026-6103
+# from matching inside CVE-2026-61030.  git grep exits 1, quietly,
+# when nothing matches or patches/ does not exist.  It also exits 1
+# when it cannot read a file, saying so only on stderr, so any error
+# output counts as a failure too -- never as "no patches".
+patch_ids()
+{
+    local branch pkg rc found
+    branch="${1}"
+    pkg="${2}"
+
+    rc=0
+    pkgsrc_git grep -h -o -w -F -f "${pattern_file}" \
+	"${branch}" -- "${pkg}/patches/" \
+	> "${tmp}/matches" 2> "${tmp}/errors" || rc=$?
+
+    if [ "${rc}" -gt 1 ] || [ -s "${tmp}/errors" ]
+    then
+	die "git grep failed on ${pkg}/patches/ at ${branch}:" \
+	    "$(sed -n 1p "${tmp}/errors")"
+    fi
+
+    pkgsrc_git ls-tree --name-only "${branch}" "${pkg}/patches/" |
+    sed 's,.*/,,' |
+    grep -o -w -F -f "${pattern_file}" >> "${tmp}/matches" || true
+
+    found="$(sort -u "${tmp}/matches" | paste -s -d , -)"
+    echo "${found:--}"
+}
+
+while getopts b:hi:p:r: opt
+do
+    case "${opt}" in
+    b)  BRANCHES="${OPTARG}";;
+    h)  usage; exit 0;;
+    i)  IDS="${OPTARG}";;
+    p)  PACKAGES="${OPTARG}";;
+    r)  PKGSRC="${OPTARG}";;
+    *)  usage 1>&2; exit 2;;
+    esac
+done
+shift $((${OPTIND} - 1))
+
+if [ $# -ne 0 ]
+then
+    usage 1>&2
+    exit 2
+fi
+
+command -v git > /dev/null ||
+die 'git is required'
+
+for v in ${BRANCHES}
+do
+    check_name branch "${v}" '/'
+done
+for v in ${PACKAGES}
+do
+    check_name package "${v}" '/'
+done
+
+[ -f "${IDS}" ] && [ -r "${IDS}" ] ||
+die "Cannot read ${IDS}"
+
+pkgsrc_git rev-parse --git-dir > /dev/null 2>&1 ||
+die "Not a git clone: ${PKGSRC}"
+
+# The wrapper fetches the clone before each scheduled run; a stale one
+# reports old versions as current.
+gitdir="$(pkgsrc_git rev-parse --absolute-git-dir)"
+if [ -z "$(find "${gitdir}/FETCH_HEAD" -mmin -1440 2> /dev/null)" ]
+then
+    warn "${PKGSRC} not fetched in the last 24 hours; rows may be stale"
+fi
+
+# The newest quarterly branch the clone has; a tracked quarterly branch
+# missing from the clone is only legitimate if it is newer than this.
+newest="$(pkgsrc_git for-each-ref --format='%(refname:short)' \
+    'refs/remotes/origin/pkgsrc-*' |
+    grep -x 'origin/pkgsrc-[0-9][0-9][0-9][0-9]Q[1-4]' |
+    sort |
+    sed -n '$p')" ||
+true
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT INT TERM HUP
+
+# git grep -f wants a pattern file with no comments or blank lines.
+pattern_file="${tmp}/ids"
+grep -v -e '^#' -e '^[ 	]*$' "${IDS}" > "${pattern_file}" ||
+die "No ids in ${IDS}"
+
+for branch in ${BRANCHES}
+do
+    if ! pkgsrc_git rev-parse --verify --quiet \
+	"${branch}^{commit}" > /dev/null
+    then
+	# Only a quarterly branch not cut yet may be missing: NetBSD
+	# cuts them on its own schedule and a tracker may seed the row
+	# ahead of the cut. A misspelt branch, or one older than a
+	# branch the clone has, means the tracker or the clone is wrong.
+	case "${branch}" in
+	origin/pkgsrc-[0-9][0-9][0-9][0-9]Q[1-4])
+	    ;;
+	*)
+	    die "No ${branch} in ${PKGSRC}"
+	    ;;
+	esac
+	if [ -n "${newest}" ] &&
+	    [ "$(printf '%s\n%s\n' "${newest}" "${branch}" |
+		sort | sed -n '$p')" != "${branch}" ]
+	then
+	    die "No ${branch} in ${PKGSRC}, which has ${newest}"
+	fi
+	for pkg in ${PACKAGES}
+	do
+	    printf '%s\t%s\t-\tabsent\n' "${branch}" "${pkg}"
+	done
+	continue
+    fi
+
+    for pkg in ${PACKAGES}
+    do
+	# Assign in two steps: a die inside read_makefile's substitution
+	# would otherwise only end the subshell.
+	read_makefile "${branch}" "${pkg}" > "${tmp}/mk"
+	mk="$(cat "${tmp}/mk")"
+
+	distname="$(makevar "${mk}" DISTNAME)"
+	pkgname="$(makevar "${mk}" PKGNAME)"
+	pkgrevision="$(makevar "${mk}" PKGREVISION)"
+
+	# An include left unread counts only if it, or anything it
+	# includes, may assign one of the identifier's variables.
+	names="$(identifier_names "${mk}")"
+	tainted=0
+	while IFS= read -r res
+	do
+	    if [ "${res}" = - ] || include_sets "${branch}" "${res}" 0
+	    then
+		tainted=1
+		break
+	    fi
+	done < "${tmp}/unknown"
+
+	if [ "${tainted}" = 1 ]
+	then
+	    id='?'
+	else
+	    if [ -n "${distname}" ]
+	    then
+		case "${pkgname}" in
+		''|*'${DISTNAME'*)
+		    distname="$(expand_vars "${distname}" "${mk}")"
+		    id="$(expand_pkgname "${pkgname}" "${distname}")"
+		    ;;
+		*)
+		    # A PKGNAME not built on DISTNAME names the package
+		    # by itself (devel/git-base's git-base-${GIT_VERSION}).
+		    id="$(expand_vars "${pkgname}" "${mk}")"
+		    ;;
+		esac
+	    elif [ -n "${pkgname}" ]
+	    then
+		# A meta-package names itself with PKGNAME alone; one
+		# still built on the missing DISTNAME is unknown.
+		case "${pkgname}" in
+		*'${DISTNAME'*)
+		    id='?'
+		    ;;
+		*)
+		    id="$(expand_vars "${pkgname}" "${mk}")"
+		    ;;
+		esac
+	    else
+		die "No DISTNAME or PKGNAME in ${pkg}/Makefile on ${branch}"
+	    fi
+
+	    if [ "${id}" != '?' ] && [ -n "${pkgrevision}" ] &&
+		[ "${pkgrevision}" != 0 ]
+	    then
+		id="${id}nb${pkgrevision}"
+	    fi
+	fi
+
+	# A name that still carries a make variable -- ${X}, $(X), or a
+	# bare $X, possibly brought in by a value expand_vars substituted
+	# -- is not what a host prints either; surface it as unknown
+	# rather than record it.
+	case "${id}" in
+	*'$'*)
+	    id='?'
+	    ;;
+	esac
+
+	# Assign first: a die inside a substitution used as a printf
+	# argument would be swallowed, printing a row with no ids.
+	ids="$(patch_ids "${branch}" "${pkg}")"
+
+	printf '%s\t%s\t%s\t%s\n' "${branch}" "${pkg}" "${id}" "${ids}"
+    done
+done
