@@ -111,7 +111,7 @@ became available.
 | nixpkgs | `nixpkgs-unstable` | `7.2.2` | — | — | :x: Vulnerable — channel for non-NixOS Nix users |
 | OpenBSD ports | `-current` | `7.2.6` | `7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
 | OpenBSD ports | 8.0 `-stable` | `7.2.4` | — | — | :warning: Staged — 7.2.6 committed, package not rebuilt yet |
-| pkgsrc | `pkgsrc-current` | `py314-mercurial-7.2.5nb1` | — | — | :x: Vulnerable |
+| pkgsrc | `pkgsrc-current` | `py314-mercurial-7.2.6` | `py314-mercurial-7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
 | pkgsrc | `pkgsrc-2026Q3` | `py313-mercurial-7.2.2` | — | — | :x: Vulnerable |
 {.distros}
 
@@ -196,13 +196,15 @@ The pkgsrc tree (NetBSD's package collection, also used on SmartOS,
 macOS via pkgin, and elsewhere) builds Mercurial as
 `devel/py-mercurial`; `devel/mercurial` is the meta-package that
 pulls it in. The package name starts with the Python version it is
-built for. `pkgsrc-2026Q3`, the current quarterly branch, receives
-fixes by pull-up from `pkgsrc-current`.
+built for.
+
+`pkgsrc-current` carries the fix. `pkgsrc-2026Q3`, the current
+quarterly branch, has not yet picked it up by pull-up.
 
 The identifier carries an `nbN` suffix when the package's
-`PKGREVISION` is set. That revision bumps for many reasons besides
-security patches, so an `nbN` suffix on its own says nothing about
-these advisories.
+`PKGREVISION` is set; that revision bumps for many reasons besides
+security patches, so by itself it says nothing about these
+advisories.
 
 ## Detection
 
@@ -395,7 +397,10 @@ reproduced. Most readers never need it.
   `?` for this package; the version read from its Makefiles):
   - `devel/py-mercurial` on `origin/trunk` and
     `origin/pkgsrc-2026Q3`; the version is `VERSION` in
-    `version.mk`, and no patch names a tracked advisory.
+    `version.mk`.
+  - `origin/trunk` reached 7.2.6 in commit `d63c034d6764`, dated
+    2026-12-03 — the `pkgsrc-current` row's *Fixed since*.
+  - No patch on either branch names a tracked advisory.
   - The Python default is 3.14 on `origin/trunk` and 3.13 on
     `origin/pkgsrc-2026Q3`.
 {{< /details >}}
