@@ -3,7 +3,7 @@ title: "HG-SA-2026-001 — Mercurial 7.2.6 security release (4 advisories)"
 description: "Mercurial code execution through hg archive, parallel updates, and .hgsub (HG-SA-2026-001 to HG-SA-2026-004), fixed in Mercurial 7.2.6 — upstream Mercurial, Debian, FreeBSD ports, NixOS, OpenBSD ports, and pkgsrc patch status tracker"
 layout: "single"
 date: 2026-12-03
-lastmod: 2026-12-03
+lastmod: 2026-12-04
 cover:
   image: "hg-sa-2026-001-tracker.png"
   alt: "HG-SA-2026-001 — Mercurial 7.2.6 security release tracker"
@@ -93,7 +93,7 @@ became available.
 | Distribution | Release | Current version | First fixed | Fixed since | Status |
 |---|---|---|---|---|---|
 | Mercurial | 7.2 series | `7.2.6` | `7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
-| Debian | sid (unstable) | `7.2.5-1` | — | — | :warning: Staged — 7.2.6-1 uploaded, not in the archive yet |
+| Debian | sid (unstable) | `7.2.6-1` | `7.2.6-1` | 2026-12-03 | :white_check_mark: Fixed |
 | Debian | forky (testing) | `7.2.5-1` | — | — | :x: Vulnerable |
 | Debian | 13 (trixie) | `7.0.1-2+deb13u2` | `7.0.1-2+deb13u2` | 2026-12-03 | :white_check_mark: Fixed — DSA-6679-1 |
 | Debian | 12 (bookworm) | `6.3.2-1+deb12u1` | — | — | :x: Vulnerable |
@@ -144,8 +144,8 @@ them under temporary names on the `mercurial` source package's page.
 - **trixie** was fixed by [DSA-6679-1][dsa-6679], which backports the
   fixes for HG-SA-2026-001, HG-SA-2026-003, and HG-SA-2026-004 onto
   7.0.1. HG-SA-2026-002 does not affect 7.0.
-- **sid** gets 7.2.6 as a regular upload, and **forky** gets it from
-  sid by the usual migration.
+- **sid** is fixed at 7.2.6-1; **forky** gets it once the usual
+  testing migration completes.
 - **bookworm** is on the 6.3 series, which only a security upload
   with backported patches can fix.
 
@@ -358,9 +358,11 @@ reproduced. Most readers never need it.
     HG-SA-2026-003 and fixes regressions.
   - Both trixie uploads were first seen on snapshot.debian.org's
     `debian-security` archive on 2026-12-03.
-  - 7.2.6-1 was accepted into unstable on 2026-12-03 per the package
-    news page; the tracker still lists sid and forky at 7.2.5-1.
-  - bookworm is listed as vulnerable under all four entries.
+  - 7.2.6-1 reached the unstable archive on 2026-12-03, per
+    snapshot.debian.org's `debian`-archive `first_seen`; forky
+    remains at 7.2.5-1 pending migration.
+  - bookworm is fixed under the HG-SA-2026-002 entry (6.3 predates
+    the bug) and vulnerable under the other three.
 - **FreeBSD ports** (local clone, `scripts/freebsd-ports-versions`):
   - `devel/mercurial` on `origin/main` and `origin/2026Q4`; no file
     in the port names a tracked advisory.
