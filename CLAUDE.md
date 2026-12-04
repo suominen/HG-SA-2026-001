@@ -353,7 +353,9 @@ Both are **sticky**, set when a row flips to fixed, and stay `—` while
 the row is vulnerable, staged, unverified, or not affected. *First
 fixed* is the first release or package build carrying every applicable
 fix — 7.2.6 for the `Mercurial` row, from the advisory / changelog /
-version history for distro rows. *Fixed since* is the date
+version history for distro rows. For a NixOS or nixpkgs channel row
+it is the Mercurial version the channel built at its first fixed
+release, never that release's name. *Fixed since* is the date
 it first held (see *"Fixed since" is derived, never "today"* below).
 Only touch either if the verdict flips again or the recorded
 first-fixed build turns out to have been wrong.
@@ -643,9 +645,12 @@ Two things to watch:
   the last two hours; the script fails loudly rather than guessing if
   a revision is missing.
 
-Record the **release name** it prints in the verification log. Never
-record channel git-revisions in the tracker — they advance on nearly
-every run.
+Record the **release name** it prints in the verification log — not
+in *First fixed*, which holds the Mercurial version built at that
+release (the name ends in its revision; read the expression there with
+`git -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix`).
+Never record channel git-revisions in the tracker — they advance on
+nearly every run.
 
 ## NixOS channel verification recipe
 

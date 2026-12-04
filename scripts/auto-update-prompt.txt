@@ -241,9 +241,18 @@ every recipe below works without them.
         git -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial/
 
       A fix that sits only on a staging* branch is on no tracked row:
-      those rows stay Vulnerable. Record the release name
-      nixos-first-shipped prints in the verification log; never record
-      channel git-revisions anywhere.
+      those rows stay Vulnerable.
+
+      A channel row's First fixed is the Mercurial VERSION the channel
+      built at the release nixos-first-shipped names — never the
+      release name itself. The name ends in the release's revision;
+      read the version there:
+
+        git -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix
+
+      Record the release name nixos-first-shipped prints in the
+      verification log only; never record channel git-revisions
+      anywhere.
 
    e. OpenBSD ports. -current is devel/mercurial on origin/master:
 
