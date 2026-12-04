@@ -74,10 +74,14 @@ Every via row that disagrees with the row it mirrors is reported.  A
 via row's Status note is exactly "via `pkg`"; the row it mirrors has
 the same cells left of the Package column and `pkg` as its Package
 cell, and is not a via row itself.  The via row must carry that row's
-verdict (the Status cell before any em dash) and its Fixed since, and
-its First fixed must be N/A when the verdict is Fixed and — otherwise.
-A Status cell that says "via" any other way is reported too, so that
-a typo cannot exempt a row.
+verdict (the Status cell before any em dash).  While the verdict is
+not Fixed, its First fixed must be — and its Fixed since that row's.
+Once it is Fixed, its First fixed is either N/A, and its Fixed since
+that row's, or a version of its own in backticks: the package was
+fixed by a build of its own before it began linking `pkg`, and keeps
+that build and its own Fixed since, which is then not compared.  A
+Status cell that says "via" any other way is reported too, so that a
+typo cannot exempt a row.
 
 Likewise every copy row that disagrees with the row it copies.  A
 copy row's Status note ends "built from `pkg`": a package built from
@@ -384,14 +388,23 @@ def via_offences(rows):
             yield row.index, prefix + (
                 "status `%s` differs from the `%s` row's `%s`" % (
                     row.verdict, row.via, base.verdict))
-        if row.since != base.since:
+        fixed = base.verdict.startswith(FIXED_VERDICT)
+        # Fixed by a build of its own before it began linking the
+        # library: First fixed and Fixed since are the row's own.
+        may_own = fixed and row.verdict == base.verdict
+        version = PACKAGE.match(row.first)
+        own = (may_own and version is not None
+               and version.group(1) not in ("N/A", "—"))
+        if not own and row.since != base.since:
             yield row.index, prefix + (
                 "Fixed since %s differs from the `%s` row's %s" % (
                     row.since, row.via, base.since))
-        want = "N/A" if base.verdict.startswith(FIXED_VERDICT) else "—"
-        if row.first != want:
+        want = "N/A" if fixed else "—"
+        if not own and row.first != want:
             yield row.index, prefix + (
-                "First fixed is %s, expected %s" % (row.first, want))
+                "First fixed is %s, expected %s%s" % (
+                    row.first, want, " or a version of its own in "
+                    "backticks" if may_own else ""))
 
 
 def copy_offences(rows):

@@ -393,10 +393,87 @@ class CheckShapeTest(unittest.TestCase):
             via_since="2026-10-24"), self.VIA)
         self.assertIn("Fixed since", found[0])
 
-    def test_fixed_via_row_needs_first_fixed_na(self):
+    # A package fixed by a build of its own before it began linking
+    # the library keeps that build as First fixed, and its own date.
+
+    def test_fixed_via_row_may_keep_its_own_first_fixed(self):
+        self.assertClean(self.base_and_via(
+            via_first="`1.1.0-2+deb13u1`"))
+
+    def test_own_first_fixed_frees_fixed_since(self):
+        self.assertClean(self.base_and_via(
+            via_first="`1.1.0-1`", via_since="2026-10-21"))
+
+    def test_own_first_fixed_allows_no_fixed_since(self):
+        self.assertClean(self.base_and_via(
+            via_first="`1.1.0-1`", via_since="—"))
+
+    def test_fixed_via_row_with_bare_text_first_fixed_is_flagged(self):
         found = self.assertFlags(self.base_and_via(
-            via_first="`1.1.0-2+deb13u1`"), self.VIA)
-        self.assertIn("First fixed", found[0])
+            via_first="1.1.0-2+deb13u1"), self.VIA)
+        self.assertIn("First fixed is 1.1.0-2+deb13u1, expected N/A "
+                      "or a version of its own in backticks", found[0])
+
+    def test_backticked_placeholder_is_not_a_version_of_its_own(self):
+        for cell in ("`N/A`", "`—`"):
+            with self.subTest(cell=cell):
+                found = self.assertFlags(self.base_and_via(
+                    via_first=cell, via_since="2026-10-21"),
+                    self.VIA, self.VIA)
+                self.assertIn("Fixed since", found[0])
+                self.assertIn("First fixed is %s, expected N/A or"
+                              % cell, found[1])
+
+    def test_differing_verdict_is_not_offered_a_version_of_its_own(self):
+        found = self.assertFlags(self.base_and_via(
+            via_status="%s — via `libzstd`" % VULNERABLE,
+            via_first="`1.1.0-1`"), self.VIA, self.VIA)
+        self.assertIn("status `", found[0])
+        self.assertTrue(found[1].endswith(
+            "First fixed is `1.1.0-1`, expected N/A"), found[1])
+
+    def test_bare_text_first_fixed_still_needs_the_copied_date(self):
+        found = self.assertFlags(self.base_and_via(
+            via_first="1.1.0-1", via_since="2026-10-21"),
+            self.VIA, self.VIA)
+        self.assertIn("Fixed since", found[0])
+        self.assertIn("First fixed", found[1])
+
+    def test_unfixed_via_row_with_a_version_first_fixed_is_flagged(self):
+        found = self.assertFlags(self.base_and_via(
+            base_status=VULNERABLE, base_since="—",
+            via_first="`1.1.0-1`", via_since="—"), self.VIA)
+        self.assertTrue(found[0].endswith(
+            "First fixed is `1.1.0-1`, expected —"), found[0])
+
+    def test_unfixed_via_row_with_own_version_needs_no_date(self):
+        found = self.assertFlags(self.base_and_via(
+            base_status=VULNERABLE, base_since="—",
+            via_first="`1.1.0-1`", via_since="2026-10-21"),
+            self.VIA, self.VIA)
+        self.assertIn("Fixed since", found[0])
+        self.assertTrue(found[1].endswith("expected —"), found[1])
+
+    def test_fixed_via_row_under_an_unfixed_library_owns_nothing(self):
+        found = self.assertFlags(self.base_and_via(
+            base_status=VULNERABLE, base_since="—",
+            via_status="%s — via `libzstd`" % FIXED,
+            via_first="`1.1.0-1`", via_since="2026-10-21"),
+            self.VIA, self.VIA, self.VIA)
+        for line, what in zip(found, ("status `", "Fixed since ",
+                                      "First fixed is ")):
+            self.assertIn(what, line)
+        self.assertTrue(found[2].endswith("expected —"), found[2])
+
+    def test_own_version_is_the_whole_cell_in_backticks(self):
+        for cell in ("`1.1.0-1` (own build)", "`1.1.0-1` / `1.1.0-2`",
+                     "``"):
+            with self.subTest(cell=cell):
+                found = self.assertFlags(self.base_and_via(
+                    via_first=cell, via_since="2026-10-21"),
+                    self.VIA, self.VIA)
+                self.assertIn("Fixed since", found[0])
+                self.assertIn("First fixed is ", found[1])
 
     def test_fixed_via_row_with_a_dash_first_fixed_is_flagged(self):
         found = self.assertFlags(self.base_and_via(via_first="—"),
