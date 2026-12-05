@@ -3,7 +3,7 @@ title: "HG-SA-2026-001 — Mercurial 7.2.6 security release (4 advisories)"
 description: "Mercurial code execution through hg archive, parallel updates, and .hgsub (HG-SA-2026-001 to HG-SA-2026-004), fixed in Mercurial 7.2.6 — upstream Mercurial, Debian, FreeBSD ports, NixOS, OpenBSD ports, and pkgsrc patch status tracker"
 layout: "single"
 date: 2026-12-03
-lastmod: 2026-12-04
+lastmod: 2026-12-05
 cover:
   image: "hg-sa-2026-001-tracker.png"
   alt: "HG-SA-2026-001 — Mercurial 7.2.6 security release tracker"
@@ -110,7 +110,7 @@ became available.
 | nixpkgs | `release-26.05` branch | `7.1.2` | — | — | :x: Vulnerable |
 | nixpkgs | `nixpkgs-unstable` | `7.2.2` | — | — | :x: Vulnerable — channel for non-NixOS Nix users |
 | OpenBSD ports | `-current` | `7.2.6` | `7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
-| OpenBSD ports | 8.0 `-stable` | `7.2.4` | — | — | :warning: Staged — 7.2.6 committed, package not rebuilt yet |
+| OpenBSD ports | 8.0 `-stable` | `7.2.6` | `7.2.6` | 2026-12-04 | :white_check_mark: Fixed |
 | pkgsrc | `pkgsrc-current` | `py314-mercurial-7.2.6` | `py314-mercurial-7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
 | pkgsrc | `pkgsrc-2026Q3` | `py313-mercurial-7.2.2` | — | — | :x: Vulnerable |
 {.distros}
@@ -181,14 +181,13 @@ it.
 ### OpenBSD ports
 
 The port is `devel/mercurial`. Both `-current` and the 8.0 `-stable`
-branch moved to 7.2.6 within hours of the release.
+branch moved to 7.2.6 within hours of the release, and `-stable`'s
+`packages-stable` set now carries a rebuilt package too.
 
 Packages follow the ports tree. On `-current`, `pkg_add -u` brings
 7.2.6 with the first package snapshot built after the port's update,
-which can be days later.
-
-On 8.0 the fix arrives as a rebuilt package in `packages-stable`,
-which `pkg_add -u` installs once it is there.
+which can be days later. On 8.0, `pkg_add -u` now installs the fixed
+package directly.
 
 ### pkgsrc
 
@@ -389,10 +388,10 @@ reproduced. Most readers never need it.
   - `devel/mercurial` on `origin/master` reached 7.2.6 in commit
     `8043ff7ff6e`, dated 2026-12-03 — the `-current` row's *Fixed
     since*.
-  - 8.0 has no `mercurial` in `packages-stable`; the version is the
-    release package's, from `8.0/packages/amd64/`.
   - The `OPENBSD_8_0` branch's Makefile reached 7.2.6 in revision
     1.142.2.1, dated 2026-12-03, per the CVS web.
+  - `packages-stable/amd64/` lists `mercurial-7.2.6.tgz` dated
+    2026-12-04 — the 8.0 `-stable` row's *Fixed since*.
 - **pkgsrc** (local clone, `scripts/pkgsrc-versions`, which prints
   `?` for this package; the version read from its Makefiles):
   - `devel/py-mercurial` on `origin/trunk` and
