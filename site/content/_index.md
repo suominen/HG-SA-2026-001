@@ -102,7 +102,7 @@ became available.
 | Debian | forky (testing) | `7.2.5-1` | — | — | :x: Vulnerable |
 | Debian | 13 (trixie) | `7.0.1-2+deb13u2` | `7.0.1-2+deb13u2` | 2026-12-03 | :white_check_mark: Fixed — DSA-6679-1 |
 | Debian | 12 (bookworm) | `6.3.2-1+deb12u1` | — | — | :x: Vulnerable |
-| FreeBSD ports | `main` | `7.2.4_1` | — | — | :x: Vulnerable |
+| FreeBSD ports | `main` | `7.2.6` | `7.2.6` | 2026-12-06 | :white_check_mark: Fixed |
 | FreeBSD ports | `2026Q4` | `7.2.4_1` | — | — | :x: Vulnerable |
 | NixOS | `nixos-unstable` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging` |
 | NixOS | `nixos-unstable-small` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging` |
@@ -156,9 +156,10 @@ them under temporary names on the `mercurial` source package's page.
 
 ### FreeBSD ports
 
-The port is `devel/mercurial`. The `2026Q4` quarterly branch, which
-the default package set is built from, receives fixes by merge from
-`main`. Binary packages follow the ports tree by a few days.
+The port is `devel/mercurial`. `main` carries 7.2.6; the `2026Q4`
+quarterly branch, which the default package set builds from, gets it
+once the fix is merged from `main`. Binary packages follow the ports
+tree by a few days.
 
 FreeBSD's vulnerability database (VuXML) has no entry for these
 advisories, so `pkg audit` does not flag an installed `mercurial`.
@@ -378,6 +379,8 @@ reproduced. Most readers never need it.
 - **FreeBSD ports** (local clone, `scripts/freebsd-ports-versions`):
   - `devel/mercurial` on `origin/main` and `origin/2026Q4`; no file
     in the port names a tracked advisory.
+  - `main` reached 7.2.6 in commit `c9ef5bd0bb3a`, dated 2026-12-06 —
+    that row's *Fixed since*.
   - `security/vuxml/vuln/2026.xml` on `origin/main` has no entry
     naming one either.
 - **NixOS channels** (local nixpkgs clone at each channel's revision,
