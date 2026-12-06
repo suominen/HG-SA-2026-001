@@ -391,9 +391,9 @@ reproduced. Most readers never need it.
   - `master`, `release-26.11`, and `release-26.05` read the same way
     as the channels; none carries a newer Mercurial than its
     channels.
-  - Mercurial reached 7.2.6 on `origin/staging` in `4927cf152eda`
-    and on `origin/staging-26.11` in `73ea0128c414`, both dated
-    2026-12-04.
+  - Mercurial reached 7.2.6 on `origin/staging` through
+    `736aa08505bf` on 2026-12-04, and on `origin/staging-26.11` through
+    `ad3e220930d6` on 2026-12-05.
 - **nixpkgs-unstable** (local nixpkgs clone,
   `scripts/nixpkgs-versions`):
   - Read the same way as the NixOS channels.

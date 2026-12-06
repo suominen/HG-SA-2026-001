@@ -250,8 +250,8 @@ every recipe below works without them.
       keeping any other note after a semicolon; First fixed and
       Fixed since stay "—" until the row's own revision has the fix.
       In the verification log record only the commit that brought
-      the fix to a staging branch and its date, never where the fix
-      sits now. The full rule is in "NixOS channel verification
+      the fix to a staging branch and the date it landed there (the
+      branch's first-parent entry), never where the fix sits now. The full rule is in "NixOS channel verification
       recipe" in CLAUDE.md.
 
       When a channel row flips, DERIVE its Fixed since — do not use

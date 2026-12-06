@@ -744,11 +744,14 @@ Fixed and `on master` / `on release-XX.YY` notes follow the other
 reads.
 
 The verification log records the commit that brought the fix to each
-staging branch, and its date — sticky facts, found by subject. Where
-the fix sits now is the Status note's to say, not the log's:
+staging branch and the date it landed there — the branch's
+first-parent entry, picked by subject. Both are sticky facts. If no
+entry has the bump's subject, a merge made with its parents swapped is
+hiding it: follow that merge's second parent. Where the fix sits now
+is the Status note's to say, not the log's:
 
 ```sh
-git -C ~/src/nixos/nixpkgs log --format='%h %cd %s' --date=short origin/staging -- pkgs/by-name/me/mercurial/
+git -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/staging -- pkgs/by-name/me/mercurial/
 ```
 
 A channel that has moved past the clone's last fetch prints an
