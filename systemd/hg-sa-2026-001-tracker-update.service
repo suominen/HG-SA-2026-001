@@ -10,7 +10,7 @@ StandardOutput=journal
 StandardError=journal
 
 # Confine the run to what it must write.  The agent is allowed to run
-# sort and git log/show/diff, whose -o and --output write wherever
+# git log/show/diff, whose --output writes wherever
 # this user can write -- including the wrapper in the primary checkout
 # that ExecStart runs -- so the
 # in-wrapper guards are only enforceable with a kernel-level boundary
@@ -51,16 +51,36 @@ InaccessiblePaths=-%h/.claude/.credentials.json
 # one directory rather than all of ~/.claude, which holds the
 # user-level permission settings and plugins.
 ReadWritePaths=%h/.claude/session-env
-# Session transcripts land here (the wrapper runs claude without
-# --no-session-persistence); the write fails silently under a
-# read-only home, so the grant is what makes transcripts actually
-# appear.  Transcript data only -- settings and plugins stay
-# read-only above.
-ReadWritePaths=%h/.claude/projects
+# ~/.claude/projects holds every project's session transcripts and
+# auto-memory, this tracker's interactive sessions included.  The run
+# gets a directory of its own in its place: it can neither read the
+# others' transcripts (xq opens any file it is given) nor write a
+# memory note for an interactive session to load.  systemd creates
+# the state directory (%S is ~/.local/state) before the run and
+# leaves it in place after, so the run's transcripts land in
+#   ~/.local/state/hg-sa-2026-001-tracker-update/<worktree path, dashed>/
+# (the wrapper runs claude without --no-session-persistence).
+# StateDirectory also leaves the directory writable at its own path.
+StateDirectory=hg-sa-2026-001-tracker-update
+StateDirectoryMode=0700
+BindPaths=%S/hg-sa-2026-001-tracker-update:%h/.claude/projects
 ReadWritePaths=%h/src/auto-update/HG-SA-2026-001
 ReadWritePaths=%h/src/HG-SA-2026-001/.git
 ReadOnlyPaths=%h/src/HG-SA-2026-001/.git/hooks
 ReadOnlyPaths=%h/src/HG-SA-2026-001/.git/config
+# info/attributes sets attributes for every path in the worktree
+# (eol, working-tree-encoding), and the start-of-run guard, which
+# compares cleaned content, does not see what they did to a file.
+ReadOnlyPaths=%h/src/HG-SA-2026-001/.git/info
+# The two files that say where the worktree's git metadata is: its
+# .git, which names the entry below, and the entry's commondir, which
+# names the shared .git.  Rewritten, either sends the run's own git
+# commands to a config of its choosing, the read-only one above
+# notwithstanding, and that config names commands to run.  Nothing in
+# a run writes them.  No `-`: without them there is no worktree, and
+# the unit should fail.
+ReadOnlyPaths=%h/src/auto-update/HG-SA-2026-001/.git
+ReadOnlyPaths=%h/src/HG-SA-2026-001/.git/worktrees/HG-SA-2026-001/commondir
 ReadWritePaths=-%h/src/nixos/nixpkgs/.git
 ReadOnlyPaths=-%h/src/nixos/nixpkgs/.git/hooks
 ReadOnlyPaths=-%h/src/nixos/nixpkgs/.git/config

@@ -33,6 +33,14 @@ set -eu
 # the unit instead of feeding claude a truncated prompt.
 set -o pipefail
 
+# The agent can write the worktree's refs (git log --output reaches
+# packed-refs),
+# and a refs/replace entry swapping origin/main for the branch tip
+# would make every comparison against origin/main below come out
+# equal. Nothing here uses replace refs, so git ignores them.
+GIT_NO_REPLACE_OBJECTS=1
+export GIT_NO_REPLACE_OBJECTS
+
 PROG="${0##*/}"
 
 # Which clone set to refresh and which mode-only tools to allowlist.
@@ -59,12 +67,173 @@ then
   exit 1
 fi
 
-if [ "$(realpath "${WORKTREE}")" = "${CODE}" ]
+# Absolute from here on: the wrapper changes into it below, and git
+# is told where it is.
+WORKTREE="$(realpath "${WORKTREE}")"
+
+if [ "${WORKTREE}" = "${CODE}" ]
 then
   echo "${PROG}: refusing to run from the agent-writable worktree;" \
        'invoke scripts/auto-update from the primary checkout' 1>&2
   exit 1
 fi
+
+# Every git command run in the worktree goes through two pointers
+# the agent can rewrite (git log --output writes them like any other
+# file): the worktree's .git, a one-line file `gitdir: <entry>`, and
+# the entry's `commondir`, which names the shared .git. Git follows
+# either to metadata of the agent's choosing -- a config included,
+# and with it commands of the agent's choosing, such as
+# core.fsmonitor. So a pointer that leads anywhere but where git put
+# it refuses the run, before the wrapper's first git command there
+# and before the agent's:
+#
+# - .git must be a regular file holding one `gitdir:` line and no
+#   NUL or carriage return, resolving to an entry directly under
+#   the primary checkout's .git/worktrees;
+# - that entry's `gitdir` must point back at this worktree's .git;
+# - its `commondir` must resolve to the primary checkout's .git.
+#
+# The wrapper's own git commands then name the entry and the worktree
+# themselves (wgit below) instead of reading .git again, so that they
+# do not turn on git parsing that file as this check did. There is no
+# such way around `commondir`: git's ref store reads the file even
+# with GIT_COMMON_DIR set (seen on 2.47), so it is checked, no more.
+#
+# A checkout with a .git directory of its own is such metadata
+# already. The worktree the sweep runs on is never one; a scratch
+# checkout named on the command line may be, and git runs plainly
+# there.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+
+gitfile_refused()
+{
+  echo "${PROG}: ${1}, not where git put it for the worktree of" \
+       "${CODE}; refusing to run git through it" 1>&2
+  exit 1
+}
+
+# Print the one line a pointer file holds. Fails unless it is a
+# regular file with one non-empty line and neither a NUL nor a
+# carriage return in it: git stops reading at a NUL and drops a
+# trailing CR, so with either it would read another path than this.
+pointer()
+{
+  local text
+
+  [ -f "${1}" ] && [ ! -L "${1}" ] || return 1
+  tr -d '\000\r' < "${1}" | cmp -s - "${1}" || return 1
+  # Command substitution drops trailing newlines, as git does, and
+  # only those: a second line stays, and fails the match below.
+  text="$(cat "${1}")"
+  case "${text}" in
+  ''|*'
+'*)
+    return 1
+    ;;
+  esac
+  printf '%s\n' "${text}"
+}
+
+# Resolve a path a pointer file holds, relative to the pointer's own
+# directory, so that `..` and symbolic links count for nothing.
+resolved()
+{
+  case "${2}" in
+  /*)
+    realpath "${2}"
+    ;;
+  *)
+    realpath "${1}/${2}"
+    ;;
+  esac
+}
+
+COMMON="$(realpath "${CODE}/.git")"
+NAMED="${1:-}"
+ENTRY=
+
+# Check the pointers, and set ENTRY in a linked worktree. Run before
+# the first git command in the worktree and again once the agent has
+# exited, since it had the whole run to rewrite them (the unit makes
+# the two files read-only for the run; a run started by hand has no
+# such floor).
+#
+# A main repository has no commondir file. One written into the
+# primary checkout's .git would send every git command run there,
+# interactive ones included, to another config, so its presence
+# refuses the run too.
+check_pointers()
+{
+  local line
+
+  if [ -e "${COMMON}/commondir" ] || [ -L "${COMMON}/commondir" ]
+  then
+    gitfile_refused "${COMMON}/commondir exists"
+  fi
+
+  if [ -L "${WORKTREE}/.git" ]
+  then
+    gitfile_refused "${WORKTREE}/.git is a symbolic link"
+  elif [ -d "${WORKTREE}/.git" ]
+  then
+    if [ -z "${NAMED}" ]
+    then
+      gitfile_refused "${WORKTREE}/.git is a directory"
+    fi
+  else
+    line="$(pointer "${WORKTREE}/.git")" ||
+      gitfile_refused "${WORKTREE}/.git is not a one-line file"
+    case "${line}" in
+    'gitdir: '?*)
+      ;;
+    *)
+      gitfile_refused "${WORKTREE}/.git holds no gitdir line"
+      ;;
+    esac
+    ENTRY="$(resolved "${WORKTREE}" "${line#gitdir: }" 2>/dev/null)" ||
+      gitfile_refused "${WORKTREE}/.git names a path that does not resolve"
+    case "${ENTRY}" in
+    "${COMMON}"/worktrees/*/*)
+      gitfile_refused "${WORKTREE}/.git names ${ENTRY}"
+      ;;
+    "${COMMON}"/worktrees/?*)
+      ;;
+    *)
+      gitfile_refused "${WORKTREE}/.git names ${ENTRY}"
+      ;;
+    esac
+
+    line="$(pointer "${ENTRY}/gitdir")" ||
+      gitfile_refused "${ENTRY}/gitdir is not a one-line file"
+    if [ "$(resolved "${ENTRY}" "${line}" 2>/dev/null)" != \
+         "${WORKTREE}/.git" ]
+    then
+      gitfile_refused "${ENTRY}/gitdir names ${line}"
+    fi
+
+    line="$(pointer "${ENTRY}/commondir")" ||
+      gitfile_refused "${ENTRY}/commondir is not a one-line file"
+    if [ "$(resolved "${ENTRY}" "${line}" 2>/dev/null)" != "${COMMON}" ]
+    then
+      gitfile_refused "${ENTRY}/commondir names ${line}"
+    fi
+  fi
+}
+
+check_pointers
+
+# git for the worktree: in a linked worktree with its git directory
+# named here, so that the .git file is not read again.
+wgit()
+{
+  if [ -n "${ENTRY}" ]
+  then
+    GIT_DIR="${ENTRY}" GIT_WORK_TREE="${WORKTREE}" git "${@}"
+  else
+    git "${@}"
+  fi
+}
 
 cd "${WORKTREE}"
 
@@ -91,6 +260,15 @@ fetch_if_stale()
   repo="${1}"
   label="${2}"
   shift 2
+
+  # The clones' .git directories are writable for the run, and a
+  # commondir file in one sends git to another config, as above.
+  if [ -e "${repo}/.git/commondir" ] || [ -L "${repo}/.git/commondir" ]
+  then
+    echo "${PROG}: ${repo}/.git/commondir exists, which no clone" \
+         'has; refusing to run git there. Inspect it.' 1>&2
+    exit 1
+  fi
 
   if [ -n "$(find "${repo}/.git/FETCH_HEAD" -mmin -120 2>/dev/null)" ]
   then
@@ -129,7 +307,7 @@ package)
   ;;
 esac
 
-git fetch --quiet origin
+wgit fetch --quiet origin
 
 # Clear any scratch a previous run's agent left behind. Untracked
 # debris trips the dirty-tree check below, and every later run then
@@ -138,52 +316,96 @@ git fetch --quiet origin
 # leftover whose name strays from .scratch-) while leaving ignored files
 # and modified tracked files alone, so an interrupted run still
 # stops at the dirty-tree check for a human to look at.
-git clean -fd
+wgit clean -fd
 
-if [ -n "$(git status --porcelain)" ]
+if [ -n "$(wgit status --porcelain)" ]
 then
   echo 'Working tree dirty; refusing to run. Clean it up and retry.' 1>&2
   exit 1
 fi
 
-git switch --quiet auto-update
-git merge --quiet --no-edit origin/main
+wgit switch --quiet auto-update
+wgit merge --quiet --no-edit origin/main
 
 # Everything the agent can commit to `auto-update` is untrusted input,
-# including any file that would later run as code or grant permissions.
-# The wrapper and the prompt are read from CODE rather than from here,
-# and the run is refused outright if the merged worktree's executable
-# surface differs from origin/main. Diffing the working tree (not just
-# HEAD) covers a committed edit and an uncommitted one alike. CLAUDE.md
-# is in that surface because the agent loads it as project
-# instructions, and .mcp.json because it can name commands to run.
+# and so is every file it can leave behind. The wrapper and the prompt
+# are read from CODE rather than from here, and the run is refused
+# outright unless the merged worktree is origin/main plus changes under
+# site/content, the one directory a run edits. That covers what runs
+# as code or grants permissions (scripts, .claude, CLAUDE.md,
+# .mcp.json) and what a later build, test run or unit install would
+# pick up (the Makefile, tests, systemd, the site's layouts and
+# configuration, a .gitattributes) without listing any of it, so a
+# file added to the tree later is guarded from the start.
+#
+# Under site/content some entries are refused whatever origin/main
+# holds:
+#
+# - anything not named *.md: Hugo runs a _content.gotmpl there as a
+#   template at build time, which can read files and fetch URLs, and
+#   no tracker keeps anything but Markdown pages there;
+# - a CLAUDE.md or CLAUDE.local.md, which is loaded as instructions
+#   once the agent reads beside it;
+# - anything dot-named (a nested .claude is configuration);
+# - anything but a plain file, since a symlink leads an edit out of
+#   the directory and a gitlink brings in a repository none of these
+#   checks see into.
+#
+# The comparisons trust the index, so an entry flagged assume-unchanged
+# or skip-worktree (git ls-files -v tags it other than H) is refused
+# too: under either flag an edited file shows in no diff and no status.
 #
 # A refusal is a stop-and-look, not a transient: it means something
-# rewrote code on the branch that only the tracker content should
-# reach. Inspect the diff before clearing it.
+# rewrote a file on the branch that only a merge from main should
+# reach. Inspect each file listed before clearing it.
 #
-# The diff sees only tracked files, so a second check refuses any
-# untracked or ignored file there too: a gitignored
-# .claude/settings.local.json survives the git clean above, and a run
-# that writes one (sort -o and git log --output can) would otherwise
-# carry its own permission grants into every later run.
-if ! git diff --quiet origin/main -- scripts .claude CLAUDE.md .mcp.json ||
-  [ -n "$(git status --porcelain --ignored --untracked-files=all -- \
-    scripts .claude CLAUDE.md .mcp.json)" ]
+# The diff sees only tracked files, so the last check refuses any
+# untracked or ignored file. git clean above removed most untracked
+# ones; it spares the ignored: a gitignored .claude/settings.local.json
+# would carry its own permission grants into every later run, a
+# site/_vendor would replace the theme in a build, and a __pycache__
+# would feed the tests planted bytecode (git log --output can write
+# all three). None belongs in this worktree.
+changed="$(wgit diff --name-only origin/main -- . ':(exclude)site/content')"
+nested="$(wgit ls-files -- \
+    ':(glob)site/content/**/CLAUDE.md' \
+    ':(glob)site/content/**/CLAUDE.local.md' \
+    ':(glob)site/content/**/.*' \
+    ':(glob)site/content/**/.*/**')"
+other="$(wgit ls-files -- site/content | awk '!/\.md$/')"
+special="$(wgit ls-files -s -- site/content | awk '$1 != "100644"')"
+flagged="$(wgit ls-files -v | awk '$1 != "H"')"
+stray="$(wgit status --porcelain --ignored --untracked-files=all)"
+
+# List one class of offending files under its heading, if there are any.
+offending()
+{
+  if [ -n "${2}" ]
+  then
+    echo "${1}:" 1>&2
+    printf '%s\n' "${2}" | sed 's/^/  /' 1>&2
+  fi
+}
+
+if [ -n "${changed}${nested}${other}${special}${flagged}${stray}" ]
 then
-  echo 'Worktree code/config differs from origin/main; refusing to' \
-       'run. Inspect it:' 1>&2
-  echo "  git -C ${WORKTREE} diff origin/main --" \
-       'scripts .claude CLAUDE.md .mcp.json' 1>&2
-  echo "  git -C ${WORKTREE} status --ignored --untracked-files=all --" \
-       'scripts .claude CLAUDE.md .mcp.json' 1>&2
+  echo "${PROG}: the worktree is not origin/main plus tracker content;" \
+       "refusing to run. Inspect each file in ${WORKTREE} before" \
+       'clearing it.' 1>&2
+  offending 'Differs from origin/main outside site/content' "${changed}"
+  offending 'Instruction or dot-named file under site/content' "${nested}"
+  offending 'Not a Markdown page under site/content' "${other}"
+  offending 'Not a plain file under site/content (git ls-files -s)' \
+    "${special}"
+  offending 'Flagged in the index (git ls-files -v)' "${flagged}"
+  offending 'Ignored or untracked (git status --ignored)' "${stray}"
   exit 1
 fi
 
-# Headless run. Permission scope (Edit the tracker, fetch and WebFetch
-# the listed sources, grep/sort/jq to sift them, scratch and rm for
-# scratch files, the read-only lookup helpers in scripts/, git + date
-# for the commit step) goes in --settings JSON because
+# Headless run. Permission scope (Edit the tracker's content, fetch
+# and WebFetch the listed sources, grep/sort/jq to sift them, scratch
+# and rm for scratch files, the read-only lookup helpers in scripts/,
+# git + date for the commit step) goes in --settings JSON because
 # --allowed-tools on the CLI silently ignores Bash patterns.
 # `default` mode under -p with no TTY refuses anything outside the
 # allowlist without prompting.
@@ -209,19 +431,26 @@ fi
 # the worktree as the one allowed directory and blocks anyway (a
 # Claude Code bug, seen on 2.1.241 through 2.1.247). tee used to be
 # allowlisted for that, but unlike rm and the file readers (grep,
-# sort, jq, cat, head -- all probe-verified to refuse a path outside
+# jq, cat, head -- all probe-verified to refuse a path outside
 # the worktree even under an explicit rule), tee's target is not
 # confined: it can write anywhere the unit lets this user write --
 # the worktree's own .claude/settings.json included, with
 # self-composed content. scratch writes only `.scratch-<name>` beside
-# the worktree's .git. Two Bash write paths remain that the
-# permission system does not confine, `sort -o FILE` and the
-# `--output=FILE` that git log, show and diff accept (probe-verified
-# on 2.1.247 to write outside the worktree). They rest on the unit
-# sandbox (ProtectHome=read-only plus ReadWritePaths), which still
-# leaves the worktree's own .claude/ and ~/.claude/projects writable;
-# the guard above catches a planted settings file on the next run. A
-# manual run with a WORKTREE argument has no sandbox under it.
+# the worktree's .git. One Bash write path remains that the
+# permission system does not confine: the `--output=FILE` that git
+# log, show and diff accept (probe-verified on 2.1.247 to write
+# outside the worktree). It rests on the unit sandbox
+# (ProtectHome=read-only plus ReadWritePaths), which still leaves the
+# whole worktree writable; the guard above catches what such a write
+# plants outside site/content, on the next run. A manual run with a
+# WORKTREE argument has no sandbox under it.
+#
+# `sort -o FILE` was the other such path. sort now has exact rules,
+# for the bare stdin filter and its -u and -V forms. Claude Code's
+# read-only classifier still passes harmless forms no rule names
+# (`sort -r`, `sort -u -V`, a file in the worktree) and refuses -o,
+# --output, --files0-from (a file read) and --compress-program (runs
+# a command), in a pipeline or alone (probe-verified on 2.1.337).
 #
 # Network access goes through the fetch helper and WebFetch, both
 # limited to the origins in scripts/fetch-origins. A plain curl rule
@@ -239,28 +468,33 @@ fi
 # pre-approves WebFetch for a few documentation hosts of its own
 # (docs.python.org answered in a probe); no rule here can remove them.
 #
-# The deny rules keep the agent from rewriting its own executable
-# surface mid-run; the guard above only sees the tree as it stood at
-# the start. Only Edit(...) rules apply to file writes -- a Write(...)
-# rule is ignored (Claude Code warns when one is present).
+# Edit is granted for the Markdown pages under site/content only, all
+# that a run edits, so that the rest of the tree is refused mid-run rather than
+# caught by the guard above at the start of the next one. The deny
+# rules back that: a deny wins over any allow, this one or one a
+# user-level settings file adds later, and the CLAUDE, .claude and
+# .mcp.json names are what Claude Code would load as instructions or
+# configuration from under site/content.
+# Only Edit(...) rules apply to file writes -- a Write(...) rule is
+# ignored (Claude Code warns when one is present).
 #
 # The verification recipes live in scripts/ rather than as inline
 # pipelines, which keeps awk and sed out of the allowlist too. grep
-# and sort are allowlisted even though Claude Code auto-classifies
-# both as read-only: the classifier gives up on an argument holding
+# is allowlisted even though Claude Code auto-classifies it as
+# read-only: the classifier gives up on an argument holding
 # a `$`, a `\{n\}` interval, or an embedded quote -- `grep '^Package:
 # x$'`, `grep -o '[^:][^:]*$'`, the jq stage's `capture("ver=\"…")`,
 # exactly the shapes the recipes use -- and refuses the whole
 # pipeline; an explicit rule overrides it
 # (probe-verified on 2.1.247). jq is a read-only filter the wrapper
 # already depends on; without it the agent burns retries on python3
-# and awk against the JSON feeds. All three keep Claude Code's
-# read confinement to the worktree under the explicit rule.
+# and awk against the JSON feeds. Both keep Claude Code's read
+# confinement to the worktree under the explicit rule.
 #
 # Those helpers are the one thing the agent both runs and could write,
 # so they are invoked from CODE, never from the worktree. An Edit deny
-# rule alone would not hold: `sort -o` writes a file without going
-# through any file-editing tool. Allowlisting only the CODE path means
+# rule alone would not hold: `git log --output` writes a file without
+# going through any file-editing tool. Allowlisting only the CODE path means
 # a worktree copy is not runnable even if something overwrites it.
 # The rule and the path handed to the agent are the same string, so
 # they cannot drift apart: the prompt names each helper as
@@ -294,7 +528,7 @@ fi
 # tracker kinds date a Debian testing migration from them.
 #
 # The decompressors and rpmsort get exact rules, no `:*`: unlike grep,
-# sort, jq and tail, Claude Code does not confine their file arguments
+# jq and tail, Claude Code does not confine their file arguments
 # to the worktree -- `zcat -f`, `gunzip -c`, `xz -dc` and `rpmsort`
 # given any path printed it (probe-verified on 2.1.247) -- and every
 # recipe uses them as bare stdin filters anyway. xq has the same gap
@@ -416,13 +650,15 @@ settings="$(jq -c --arg home "${HOME}" \
   {
     "permissions": {
       "allow": [
-	"Edit",
+	"Edit(./site/content/**/*.md)",
 	"Bash(date:*)",
 	"Bash(rm:*)",
 	"Bash(${HELPERS}/fetch:*)",
 	"Bash(${HELPERS}/scratch:*)",
 	"Bash(grep:*)",
-	"Bash(sort:*)",
+	"Bash(sort)",
+	"Bash(sort -u)",
+	"Bash(sort -V)",
 	"Bash(jq:*)",
 	"Bash(xz -dc)",
 	"Bash(${HELPERS}/nixos-first-shipped:*)",
@@ -437,7 +673,11 @@ settings="$(jq -c --arg home "${HOME}" \
       ],
       "deny": [
 	"Edit(./scripts/**)",
-	"Edit(./.claude/**)"
+	"Edit(./.claude/**)",
+	"Edit(**/.claude/**)",
+	"Edit(**/.mcp.json)",
+	"Edit(**/CLAUDE.md)",
+	"Edit(**/CLAUDE.local.md)"
       ]
     }
   }
@@ -484,12 +724,19 @@ fi
 # pipeline's (pipefail), so it also covers the printf feeding it.
 rc=0
 printf '%s\n' "${prompt}" |
-# Session transcripts are kept: each run's session lands under
-# ~/.claude/projects/<worktree-slug>/ and is the only per-command
-# record of what the permission system allowed or denied -- the
-# journal carries just the agent's final summary. The user-level
+# Session transcripts are kept: each run's session is the only
+# per-command record of what the permission system allowed or denied
+# -- the journal carries just the agent's final summary. Under the
+# unit they land in ~/.local/state/<unit>/<worktree path, dashed>/,
+# which the unit mounts in place of ~/.claude/projects; a run started
+# by hand writes to ~/.claude/projects itself. The user-level
 # cleanupPeriodDays setting prunes them.
-claude -p \
+#
+# Auto-memory is off: Claude Code keys it to the repository, so the
+# run would otherwise load the notes interactive sessions on the
+# primary checkout keep, and could leave notes of its own for them
+# (or for its next run) to load as instructions.
+CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 claude -p \
   --model claude-sonnet-5 \
   --permission-mode default \
   --settings "${settings}" \
@@ -522,7 +769,9 @@ fi
 # unit, so the run shows up in `systemctl --user --failed` and the
 # journal names each offence; the commit stays on auto-update for
 # review, since merging to main is manual anyway.
-if ! git diff --quiet origin/main -- site/content/_index.md
+check_pointers
+
+if ! wgit diff --quiet origin/main -- site/content/_index.md
 then
   rc=0
   "${CODE}/scripts/check-shape" "${WORKTREE}/site/content/_index.md" ||

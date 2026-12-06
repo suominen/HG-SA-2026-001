@@ -312,6 +312,9 @@ not allowlisted either; the recipes below never need them. Pull only
 Mercurial versions and advisory state — the tracker records no other
 per-distro facts.
 
+`sort` is allowed only as a stdin filter: `sort`, `sort -u` and
+`sort -V`. `sort -o` is refused.
+
 ## Conventions for status entries
 
 A *Status* cell is the emoji plus its one-word verdict, optionally
@@ -1206,25 +1209,49 @@ must `git remote add origin https://github.com/suominen/HG-SA-2026-001.git` and
 worktree.**  `ExecStart` points at `<primary>/scripts/auto-update`, and the
 wrapper reads its prompt from there too, so what executes is always code you
 have reviewed and merged to `main`.  The agent can commit to `auto-update`,
-so anything under `scripts/`, `.claude/`, `CLAUDE.md`, or `.mcp.json` on
-that branch is untrusted: after merging `origin/main` forward the wrapper
-refuses to run if any of them differs from `origin/main`, and it refuses
-outright if it was invoked from inside the worktree at all.  A wrapper
+so everything on that branch is untrusted: after merging `origin/main`
+forward the wrapper refuses to run unless the worktree is `origin/main`
+plus changes under `site/content/` — the headless run may edit only the
+`*.md` pages there — and it refuses outright if it was invoked from inside the
+worktree at all.  Under `site/content/` it also refuses anything not
+named `*.md` (Hugo runs a `_content.gotmpl` there as a template), a
+`CLAUDE.md` or `CLAUDE.local.md`, anything dot-named (`.claude/`, `.gitattributes`),
+and anything that is not a plain file (a symlink, a nested
+repository).  Before any of that it checks the two pointers the
+agent can rewrite and every git command there runs through: the
+worktree's `.git` file must name its entry under
+`<primary>/.git/worktrees/`, and that entry must point back at the
+worktree and, through its `commondir`, at `<primary>/.git`.  A
+worktree with a `.git` directory of its own is refused.  The unit
+mounts both pointer files read-only, and the wrapper checks them
+again when the agent has exited.  A wrapper
 change therefore takes effect on the next run after you merge it to `main`,
 with no re-exec dance.
 
 The service unit adds a kernel-level backstop — `ProtectSystem=strict` with
 a short `ReadWritePaths` list (the worktree, the `.git` directories git has
 to update, and `~/.claude/session-env`, which Claude Code writes on every
-Bash call).  Without it the guards above are advisory: `sort -o` and
-`git log --output` write anywhere this user can, including over the
+Bash call).  Without it the guards above are advisory:
+`git log --output` writes anywhere this user can, including over the
 wrapper the sweep runs.  Each repository's `.git/hooks` and `.git/config`
 are handed back as `ReadOnlyPaths`, since nothing in a run needs to write
-either and both are executable code, and `InaccessiblePaths` hides the
+either and both are executable code.  The tracker's own
+`.git/info` is read-only too: its `attributes` file would apply to
+every path in the worktree.  `InaccessiblePaths` hides the
 credentials no run needs (`~/.ssh`, the headless token's env file, …).
-The guard above also refuses to run while an untracked or ignored file
-sits in those paths — a gitignored `.claude/settings.local.json` would
-otherwise survive `git clean` and grant permissions to every later run.
+The run also gets a `~/.claude/projects` of its own, so it reads no
+other project's transcripts or auto-memory there and writes none (the
+wrapper switches auto-memory off as well).  Its own transcripts — the
+only per-command record of what a run was allowed and refused — are
+therefore not under `~/.claude/projects` but under
+`~/.local/state/hg-sa-2026-001-tracker-update/`, in a directory named
+for the worktree's path, one `.jsonl` per run.
+The guard above also refuses to run while any ignored file sits in the
+worktree — a gitignored `.claude/settings.local.json` would otherwise
+survive `git clean` and grant permissions to every later run, and a
+`site/_vendor/` would replace the theme in a build.  So never build or
+run the tests in the auto-update worktree: `site/public/` or a
+`__pycache__/` there stops the next run until it is removed.
 
 The network is bounded by origin, not by HTTP method: the agent has no
 `curl`, only `scripts/fetch`, which contacts just the origins in
@@ -1238,8 +1265,10 @@ configured commands of any repository named with `-r`.
 
 A refusal is a stop-and-look rather than something to clear reflexively —
 it means a file that should only ever arrive by merge was rewritten on the
-branch.  Inspect it with `git -C ~/src/auto-update/<slug> diff origin/main
--- scripts .claude CLAUDE.md .mcp.json` before doing anything else.
+branch, or one was planted beside it.  The journal lists each file
+under the check that caught it; look at every one before doing
+anything else (`git -C ~/src/auto-update/<slug> diff origin/main --
+<file>` for a tracked file).
 
 To run a refresh immediately (same path the sweep takes):
 
@@ -1274,6 +1303,8 @@ any that is enabled.
 
 1. `rm ~/.config/systemd/user/hg-sa-2026-001-tracker-update.service`
 2. `systemctl --user daemon-reload`
+3. `rm -r ~/.local/state/hg-sa-2026-001-tracker-update` (the runs'
+   transcripts), once nothing in them is still wanted
 
 Finally, from `~/src/HG-SA-2026-001`:
 `git worktree remove ~/src/auto-update/HG-SA-2026-001` and
