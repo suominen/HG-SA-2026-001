@@ -279,7 +279,11 @@ change **only** when a row actually flips (see *What flips a
 verdict*). A version bump that does not carry the fix moves the
 *Current version* cell and **nothing else**. A partial backport is the
 one in-between case: the row stays `:x: Vulnerable`, and its Status
-note changes to name the advisories still missing.
+note changes to name the advisories still missing. Staged is the
+other: a move between Vulnerable and Staged, either way, changes
+*Status* alone, and a Staged row's note follows the staged fix
+(where it sits, which version); *First fixed* and *Fixed since* stay
+`—`.
 
 **Live versions appear only in the *Patch status* table.** Never
 repeat a row's *Current version* value (or any other value the routine
@@ -330,10 +334,12 @@ The verdicts:
   already names it as the fixed version), one accepted into
   `*-proposed-updates` and awaiting the point release, the OpenBSD
   `-stable` branch updated while `packages-stable` has no rebuilt
-  package, or a pkgsrc pull-up requested but not yet committed to the
-  quarterly branch. Staged is **not** a fix — *First fixed* and
-  *Fixed since* stay `—`, and the Status note names what is staged
-  where.
+  package, a pkgsrc pull-up requested but not yet committed to the
+  quarterly branch, a nixpkgs bump sitting on a staging branch, or
+  one on `master` or a `release-XX.YY` branch that a channel has not
+  published (see the NixOS recipe). Staged is **not** a fix — *First
+  fixed* and *Fixed since* stay `—`, and the Status note names what
+  is staged where.
 - `:x: Vulnerable` — at least one applicable fix is missing from the
   build.
 - `:heavy_minus_sign: Not affected` — none of the four applies to the
@@ -686,9 +692,64 @@ there is patches or a move to 7.2.6. Read the expression, not just
 the version string, and confirm every applicable advisory is covered
 before calling a patched row Fixed.
 
-A fix sitting on a `staging*` branch is not on any tracked row: those
-rows stay `:x: Vulnerable`, not Staged, since nothing user-facing
-carries it yet; the verification log names where it sits.
+**A row is Staged whenever the fix is upstream of it** (the user
+decided this on 2026-12-06). A fix reaches a row along one of two
+chains:
+
+- `staging` → `staging-next` → `master` → `nixos-unstable-small`,
+  `nixos-unstable`, `nixpkgs-unstable`
+- `staging-XX.YY` → `staging-next-XX.YY` → `release-XX.YY` →
+  `nixos-XX.YY-small`, `nixos-XX.YY`
+
+For each row:
+
+- **Fixed** — the row's own revision builds Mercurial with every
+  applicable fix.
+- **Staged** — it does not, but a branch earlier in its chain does.
+  The note names the branch **nearest the row** that carries the fix
+  and the version that branch builds: ``:warning: Staged — 7.2.6 on
+  `staging` `` for the `master` row or a channel of `master`, ``… on
+  `staging-next` `` once it is there, ``:warning: Staged — 7.2.6 on
+  `master` `` for a channel that has not published a fix `master`
+  has.
+- **Vulnerable** — the fix is nowhere in the row's chain. The chains
+  do not cross: a fix on `master` or `staging` does not stage a
+  `release-XX.YY` row or its channels, whose backport is not
+  committed yet.
+
+The channels of one chain are not upstream of each other: a fix that
+`nixos-unstable-small` has published and `nixos-unstable` has not is
+`on master` for the latter.
+
+A branch carries the fix by the same test as a row: 7.2.6 or later,
+or patches read and confirmed to cover every applicable advisory —
+the note is then ``Staged — patches on `staging-26.05` ``, naming no
+version. If no upstream branch carries it any more (a revert), the
+row goes back to `:x: Vulnerable`.
+
+Read the staging branches with the same helper:
+
+```sh
+~/src/HG-SA-2026-001/scripts/nixpkgs-versions branch:staging-next branch:staging branch:staging-next-26.11 branch:staging-26.11 branch:staging-next-26.05 branch:staging-26.05
+```
+
+Rewrite the note when the staged fix moves along the chain, or when
+the staged version changes; *First fixed* and *Fixed since* stay `—`
+until the row's own revision has the fix. A row that already has
+another note keeps it after a semicolon (``Staged — 7.2.6 on
+`staging`; channel for non-NixOS Nix users``). If the staging read
+fails, leave alone what depends on it — a move between Vulnerable
+and Staged for a branch row, and any `on staging*` note; flips to
+Fixed and `on master` / `on release-XX.YY` notes follow the other
+reads.
+
+The verification log records the commit that brought the fix to each
+staging branch, and its date — sticky facts, found by subject. Where
+the fix sits now is the Status note's to say, not the log's:
+
+```sh
+git -C ~/src/nixos/nixpkgs log --format='%h %cd %s' --date=short origin/staging -- pkgs/by-name/me/mercurial/
+```
 
 A channel that has moved past the clone's last fetch prints an
 `unresolved` row and the script exits 3 after the other channels:
@@ -702,7 +763,8 @@ that name, which the channel bot advances to the published revision —
 so an input following a channel name is answered by that channel's row.
 The ungated branches are not: `master` and `release-XX.YY` carry the fix
 from the moment it lands on them, usually a day or three before the
-channel publishes it. Track them as their own rows, reading them with
+channel publishes it — the window in which the channel's row reads
+Staged. Track them as their own rows, reading them with
 `branch:master` / `branch:release-XX.YY`:
 
 ```sh

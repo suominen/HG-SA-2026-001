@@ -86,6 +86,11 @@ advisory that applies to its version — 7.2.6 or later, or a
 distribution package with the patches backported. A package with only
 some of the fixes stays vulnerable.
 
+A row marked **Staged** has the fixes committed but not yet
+delivered: the update is waiting on a build, a merge, or a channel
+release. A host on it is still vulnerable until the update arrives
+and is installed.
+
 *Current version* is what the release ships today; *First fixed* is
 the first build that carried the fixes, and *Fixed since* the date it
 became available.
@@ -99,16 +104,16 @@ became available.
 | Debian | 12 (bookworm) | `6.3.2-1+deb12u1` | — | — | :x: Vulnerable |
 | FreeBSD ports | `main` | `7.2.4_1` | — | — | :x: Vulnerable |
 | FreeBSD ports | `2026Q4` | `7.2.4_1` | — | — | :x: Vulnerable |
-| NixOS | `nixos-unstable` | `7.2.2` | — | — | :x: Vulnerable |
-| NixOS | `nixos-unstable-small` | `7.2.2` | — | — | :x: Vulnerable |
-| NixOS | `nixos-26.11` | `7.2.2` | — | — | :x: Vulnerable |
-| NixOS | `nixos-26.11-small` | `7.2.2` | — | — | :x: Vulnerable |
+| NixOS | `nixos-unstable` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging` |
+| NixOS | `nixos-unstable-small` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging` |
+| NixOS | `nixos-26.11` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging-26.11` |
+| NixOS | `nixos-26.11-small` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging-26.11` |
 | NixOS | `nixos-26.05` | `7.1.2` | — | — | :x: Vulnerable |
 | NixOS | `nixos-26.05-small` | `7.1.2` | — | — | :x: Vulnerable |
-| nixpkgs | `master` branch | `7.2.2` | — | — | :x: Vulnerable |
-| nixpkgs | `release-26.11` branch | `7.2.2` | — | — | :x: Vulnerable |
+| nixpkgs | `master` branch | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging` |
+| nixpkgs | `release-26.11` branch | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging-26.11` |
 | nixpkgs | `release-26.05` branch | `7.1.2` | — | — | :x: Vulnerable |
-| nixpkgs | `nixpkgs-unstable` | `7.2.2` | — | — | :x: Vulnerable — channel for non-NixOS Nix users |
+| nixpkgs | `nixpkgs-unstable` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging`; channel for non-NixOS Nix users |
 | OpenBSD ports | `-current` | `7.2.6` | `7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
 | OpenBSD ports | 8.0 `-stable` | `7.2.6` | `7.2.6` | 2026-12-04 | :white_check_mark: Fixed |
 | pkgsrc | `pkgsrc-current` | `py314-mercurial-7.2.6` | `py314-mercurial-7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
@@ -164,6 +169,12 @@ nixpkgs builds Mercurial from a single expression,
 `pkgs/by-name/me/mercurial/package.nix`. NixOS 26.05 is on the 7.1
 series, which gets no upstream release: it needs either backported
 patches or a move to 7.2.6.
+
+The 7.2.6 update for unstable and 26.11 travels through the staging
+branches. It reaches `master` and `release-26.11` with a coming
+staging merge, and each channel when it next publishes after that.
+Until a channel publishes an update there is nothing to install from
+it.
 
 `nixpkgs-unstable` is the channel for Nix users outside NixOS — on
 macOS or another Linux distribution. A channel row's *Fixed since* is
@@ -380,6 +391,9 @@ reproduced. Most readers never need it.
   - `master`, `release-26.11`, and `release-26.05` read the same way
     as the channels; none carries a newer Mercurial than its
     channels.
+  - Mercurial reached 7.2.6 on `origin/staging` in `4927cf152eda`
+    and on `origin/staging-26.11` in `73ea0128c414`, both dated
+    2026-12-04.
 - **nixpkgs-unstable** (local nixpkgs clone,
   `scripts/nixpkgs-versions`):
   - Read the same way as the NixOS channels.

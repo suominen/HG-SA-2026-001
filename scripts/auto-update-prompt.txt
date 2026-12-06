@@ -38,7 +38,9 @@ still missing. Mercurial 7.2.5 is NOT fixed (it only blocks the known
 attack for 002). Configuration workarounds never change a verdict.
 "Current version" is LIVE — refresh it for every row on every run.
 "First fixed", "Fixed since" and "Status" are STICKY — they change
-only when a row flips. Do not add tables, columns, or rows for distros,
+only when a row flips. A move between Vulnerable and Staged, either
+way, changes "Status" alone, and a Staged row's note follows the
+staged fix. Do not add tables, columns, or rows for distros,
 releases, or products CLAUDE.md does not list (Rocky, EPEL, Ubuntu,
 Fedora, Alpine, Arch, Amazon Linux, Proxmox VE, TortoiseHg, the
 Mercurial 7.1 and older series, and pkgsrc-2026Q2 are deliberately
@@ -216,6 +218,42 @@ every recipe below works without them.
       record nothing for NixOS or nixpkgs this run and say why the same
       way. Run the helper exactly as written above; never pass it -p.
 
+      A row whose own revision lacks the fix is ":warning: Staged"
+      when a branch UPSTREAM of it has it, and ":x: Vulnerable" when
+      none does (or none does any more). The two chains:
+
+        staging -> staging-next -> master -> nixos-unstable-small,
+          nixos-unstable, nixpkgs-unstable
+        staging-XX.YY -> staging-next-XX.YY -> release-XX.YY ->
+          nixos-XX.YY-small, nixos-XX.YY
+
+      Read the staging branches. If this read fails, leave alone
+      what depends on it — a branch row's move between Vulnerable
+      and Staged, and any "on `staging…`" note; flips to Fixed and
+      "on `master`" / "on `release-XX.YY`" notes follow the reads
+      above:
+
+        @HELPERS@/nixpkgs-versions branch:staging-next branch:staging branch:staging-next-26.11 branch:staging-26.11 branch:staging-next-26.05 branch:staging-26.05
+
+      The note names the branch NEAREST the row that carries the fix
+      and the version that branch builds: "Staged — 7.2.6 on
+      `staging`" for the master row or a channel of master, "… on
+      `staging-next`" once it is there, "Staged — 7.2.6 on `master`"
+      for a channel that has not published a fix master has. A
+      branch that carries the fix as patches on an older version
+      gives "Staged — patches on `<branch>`", with no version. The
+      chains do not cross: a fix on master or staging does not stage
+      a release-XX.YY row or its channels. Channels are not upstream
+      of each other: a fix nixos-unstable-small has published and
+      nixos-unstable has not is "on `master`" for the latter. Rewrite
+      the note when the staged fix moves or its version changes,
+      keeping any other note after a semicolon; First fixed and
+      Fixed since stay "—" until the row's own revision has the fix.
+      In the verification log record only the commit that brought
+      the fix to a staging branch and its date, never where the fix
+      sits now. The full rule is in "NixOS channel verification
+      recipe" in CLAUDE.md.
+
       When a channel row flips, DERIVE its Fixed since — do not use
       today's date, and do not reuse another channel's date. First
       identify the commit that shipped the fix, by SUBJECT (the bump to
@@ -240,8 +278,9 @@ every recipe below works without them.
 
         git -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial/
 
-      A fix that sits only on a staging* branch is on no tracked row:
-      those rows stay Vulnerable.
+      A fix still on a staging branch has not landed and dates
+      nothing: the rows downstream of it in the same chain are
+      Staged, as above.
 
       A channel row's First fixed is the Mercurial VERSION the channel
       built at the release nixos-first-shipped names — never the
