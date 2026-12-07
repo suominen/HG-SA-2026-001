@@ -43,8 +43,9 @@
 #
 # One wrapper serves both tracker kinds. MODE below is seeded per
 # tracker: kernel reads the ~/src/linux/* kernel clones (plus nixpkgs
-# and pve-kernel); package reads the distro package clones (nixpkgs,
-# pkgsrc, and for this tracker the two BSD ports trees).
+# and the two ~/src/proxmox clones); package reads the distro package
+# clones (nixpkgs, pkgsrc, and for this tracker the two BSD ports
+# trees).
 
 set -eu
 # pipefail so a failure on the left of the final prompt|claude

@@ -766,6 +766,12 @@ class RecipesTest(GitReadCase):
             if words[1] == "-C" and "<" not in words[2]:
                 self.assertIn(words[2], lines, (doc, command))
 
+    def test_no_recipe_asks_a_remote_for_its_refs(self):
+        # git-read does not reach the network, and plain git is
+        # denied in the run: a recipe reads refs from a listed clone.
+        for doc in self.DOCS:
+            self.assertNotIn("ls-remote", self.text(doc), doc)
+
     def test_no_recipe_calls_git_on_a_clone_directly(self):
         # Plain git is denied in the run. The exceptions are commands
         # for an interactive session, which the prompt never has: a
