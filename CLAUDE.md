@@ -118,17 +118,19 @@ follow `~/src/cve-tracker-template/LIFECYCLE.md` § "Retiring a tracker".
   the bug, who can reach it, per-distro status, what to do. Keep out
   anything that only explains how the tracker is *built*: row-inclusion
   policy ("no row", "dead weight", "prose only"), verdict-axis or column
-  mechanics ("recorded in prose, not columns", "sticky"), and tracking
-  methodology. Those live here in `CLAUDE.md` (and
-  `~/src/cve-tracker-template/DESIGN.md`) — stating them in the
-  tracker too duplicates them and drifts. State the
+  mechanics ("recorded in prose, not columns", "sticky"), the page's own
+  scoring ("flips a verdict", "earns a row its green mark", "does not
+  change a row's status"), and tracking methodology. Those live here in
+  `CLAUDE.md` (and `~/src/cve-tracker-template/DESIGN.md`) — stating
+  them in the tracker too duplicates them and drifts. State the
   reader-relevant *fact* ("7.0.y is EOL and unpatched — permanently
-  vulnerable"), never the policy behind it. In particular, when prose
-  covers a row-less item (a dead series, an untracked release), end
-  with the consequence and the way out for a host still on it ("no fix
-  is coming — switch to the current default kernel"), never with the
-  row decision ("so it gets no row here") — the reader can see the
-  table for themselves.
+  vulnerable"), never the policy behind it, and what the host needs
+  ("the only remedy is a fixed build"), never what the table does. In
+  particular, when prose covers a row-less item (a dead series, an
+  untracked release), end with the consequence and the way out for a
+  host still on it ("no fix is coming — switch to the current default
+  kernel"), never with the row decision ("so it gets no row here") — the
+  reader can see the table for themselves.
 - **Per-distro `###` prose: shape and budget.** Open a section with one
   or two sentences; put anything enumerable (advisories, kernel series,
   streams, flake refs) in a bullet list; give every other idea its own
