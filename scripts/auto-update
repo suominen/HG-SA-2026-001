@@ -585,8 +585,18 @@ stage_agent()
   # to the worktree -- `zcat -f`, `gunzip -c`, `xz -dc` and `rpmsort`
   # given any path printed it (probe-verified on 2.1.247) -- and every
   # recipe uses them as bare stdin filters anyway. xq has the same gap
-  # but takes a query, so it cannot be pinned the same way; it stays a
-  # prefix rule.
+  # but takes a query, so it cannot be pinned the same way: it has no
+  # rule, and scripts/xpath runs it on standard input or a scratch
+  # file, with nothing after the query. That rule is in the core
+  # list: the kernel recipes use it, and a package tracker's own may.
+  #
+  # date gets an exact rule too, the form the prompt gives for
+  # `lastmod`: `date -f FILE` echoes every line of FILE it cannot
+  # parse, so a prefix rule was a read of any file. Claude Code's own
+  # read-only classifier still passes other forms with no rule (-u,
+  # -d, -I, -R, a +FORMAT, and -r FILE, which prints a file's
+  # modification time); -f and --file are not among them (read from
+  # the classifier's table in 2.1.337, not probed).
   #
   # check-shape is pinned to the one call the prompt gives, argument
   # included: it quotes the start of each paragraph it faults, so a
@@ -600,9 +610,10 @@ stage_agent()
     # since it compares anything before the last two dashes as a name,
     # and grep -o strips the prefix again afterwards) and tail
     # picks the newest from its output (rpmsort has no reverse flag),
-    # xq answers XPath queries against them (the Rocky changelog
-    # cross-check reads other.xml.gz through it -- a parsed query, not
-    # a grep that assumes createrepo_c's line layout), alas-cve maps a
+    # the core list's xpath answers XPath queries against them (the
+    # Rocky changelog cross-check reads other.xml.gz through it -- a
+    # parsed query, not a grep that assumes createrepo_c's line
+    # layout), alas-cve maps a
     # CVE to the Amazon Linux advisories that fix it (updateinfo.xml is
     # not line-safe for grep) -- kernel-side lookups package mode does
     # not need. A heredoc, not a single-quoted literal, so ${HELPERS}
@@ -614,7 +625,6 @@ stage_agent()
       "Bash(gunzip)",
       "Bash(rpmsort)",
       "Bash(tail:*)",
-      "Bash(xq:*)",
       "Bash(${HELPERS}/alas-cve:*)"
 EOF
   )"
@@ -680,10 +690,11 @@ EOF
         "allow": [
 	"Edit(./site/content/**/*.md)",
 	"Edit(./.scratch/commit-message)",
-	"Bash(date:*)",
+	"Bash(date -u +%F)",
 	"Bash(rm:*)",
 	"Bash(${HELPERS}/fetch:*)",
 	"Bash(${HELPERS}/scratch:*)",
+	"Bash(${HELPERS}/xpath:*)",
 	"Bash(grep:*)",
 	"Bash(sort)",
 	"Bash(sort -u)",
@@ -888,8 +899,9 @@ UNIT='hg-sa-2026-001-tracker-update'
 # its own, and the credential files no stage needs out of sight.
 #
 # The agent's requests reach only the origins in scripts/fetch-origins,
-# but those still see whatever a URL holds, and a few allowlisted
-# readers (xq among them) open any path they are given. The list is a
+# but those still see whatever a URL holds, and what keeps the file
+# arguments of the allowlisted readers (grep, jq, tail) in the
+# worktree is Claude Code's own check, not the kernel. The list is a
 # denylist, so it narrows that rather than closing it. Not ~/.cfg:
 # ~/.claude/settings.json links into it, and hiding it silently drops
 # the user-level settings and hooks.
@@ -1013,7 +1025,7 @@ fi
 # - ~/.claude/projects holds every project's session transcripts and
 #   auto-memory, this tracker's interactive sessions included. The
 #   stage gets a directory of its own in its place: it can neither
-#   read the others' transcripts (xq opens any file it is given) nor
+#   read the others' transcripts nor
 #   write a memory note for an interactive session to load. systemd
 #   creates the state directory before the stage and leaves it in
 #   place after, so the transcripts land in

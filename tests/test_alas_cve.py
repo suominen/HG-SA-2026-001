@@ -11,6 +11,7 @@ import gzip
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -136,6 +137,12 @@ def run(args, stdin=None):
     )
 
 
+def feed(args, path):
+    """Run the script with the file at `path` as its standard input."""
+    with open(path, "rb") as f:
+        return run(args, stdin=f.read())
+
+
 class AlasCveTest(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory()
@@ -149,7 +156,7 @@ class AlasCveTest(unittest.TestCase):
         # package list; the XML parse must not.  The exact rows also
         # prove that kernel-devel, kernel-headers and the livepatch
         # package sharing the advisory add no rows of their own.
-        r = run(["CVE-2026-68138", self.xml])
+        r = feed(["CVE-2026-68138"], self.xml)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.decode(), ROWS_68138)
         self.assertEqual(r.stderr, b"")
@@ -157,33 +164,33 @@ class AlasCveTest(unittest.TestCase):
     def test_rows_are_ordered_by_issued_date_before_advisory_id(self):
         # 2110 was issued before 2001 in the fixture, so a sort on the
         # advisory id would put them the other way round.
-        r = run(["CVE-2026-72693", self.xml])
+        r = feed(["CVE-2026-72693"], self.xml)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.decode(), ROWS_72693)
 
     def test_default_filter_drops_non_kernel_packages(self):
         # 2108 (vim) references the CVE too and must not appear.
-        r = run(["CVE-2026-72693", self.xml])
+        r = feed(["CVE-2026-72693"], self.xml)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.decode(), ROWS_72693)
 
     def test_cve_referenced_only_by_a_filtered_advisory_exits_1(self):
         # Exit 1 like a miss, but say on stderr that an advisory does
         # name the CVE -- that distinction is what a tracker wants.
-        r = run(["CVE-2026-55555", self.xml])
+        r = feed(["CVE-2026-55555"], self.xml)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, b"")
         self.assertIn(b"ALAS2023-2026-2108", r.stderr)
         self.assertIn(b"alas-cve:", r.stderr)
 
     def test_pattern_that_matches_nothing_exits_1(self):
-        r = run(["-p", "^nomatch$", "CVE-2026-72693", self.xml])
+        r = feed(["-p", "^nomatch$", "CVE-2026-72693"], self.xml)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, b"")
         self.assertIn(b"alas-cve:", r.stderr)
 
     def test_package_pattern_option_selects_other_packages(self):
-        r = run(["-p", "^vim-", "CVE-2026-72693", self.xml])
+        r = feed(["-p", "^vim-", "CVE-2026-72693"], self.xml)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
             r.stdout.decode(),
@@ -192,7 +199,7 @@ class AlasCveTest(unittest.TestCase):
         )
 
     def test_package_pattern_is_searched_not_fully_matched(self):
-        r = run(["-pcommon", "CVE-2026-72693", self.xml])
+        r = feed(["-pcommon", "CVE-2026-72693"], self.xml)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
             [row.split("\t")[3] for row in r.stdout.decode().splitlines()],
@@ -200,7 +207,7 @@ class AlasCveTest(unittest.TestCase):
         )
 
     def test_invalid_package_pattern_exits_2(self):
-        r = run(["-p", "(", "CVE-2026-72693", self.xml])
+        r = feed(["-p", "(", "CVE-2026-72693"], self.xml)
         self.assertEqual(r.returncode, 2)
         self.assertIn(b"alas-cve:", r.stderr)
 
@@ -208,22 +215,22 @@ class AlasCveTest(unittest.TestCase):
         # CVE-2026-80901 is a reference of 2106 only, and never in a
         # description; CVE-2026-11111 is in every description and never
         # a reference.
-        r = run(["CVE-2026-80901", self.xml])
+        r = feed(["CVE-2026-80901"], self.xml)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.decode(), ROWS_68138.splitlines()[0] + "\n")
-        r = run(["CVE-2026-11111", self.xml])
+        r = feed(["CVE-2026-11111"], self.xml)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, b"")
 
     def test_unknown_cve_prints_nothing_and_exits_1(self):
-        r = run(["CVE-2026-99999", self.xml])
+        r = feed(["CVE-2026-99999"], self.xml)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, b"")
         self.assertEqual(r.stderr, b"")
 
     def test_cve_id_match_is_exact_not_prefix(self):
         # CVE-2026-6813 must not match CVE-2026-68138.
-        r = run(["CVE-2026-6813", self.xml])
+        r = feed(["CVE-2026-6813"], self.xml)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, b"")
 
@@ -236,20 +243,85 @@ class AlasCveTest(unittest.TestCase):
         gz = os.path.join(self.work.name, "updateinfo.xml.gz")
         with gzip.open(gz, "wb") as f:
             f.write(FIXTURE.encode())
-        r = run(["CVE-2026-68138", gz])
+        r = feed(["CVE-2026-68138"], gz)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.decode(), ROWS_68138)
 
-    def test_dash_file_argument_reads_stdin(self):
-        r = run(["CVE-2026-68138", "-"], stdin=FIXTURE.encode())
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.decode(), ROWS_68138)
+    def test_file_argument_is_refused(self):
+        # The headless run may call the helper with any arguments, so
+        # a file argument would open any file it names.  Not even `-`.
+        # A file that is not there is refused in the same words as
+        # one that is: the answer must not tell the two apart.
+        cve = "CVE-2026-68138"
+        other = os.path.join(self.work.name, "other.xml")
+        with open(other, "w") as f:
+            f.write("not XML\n")
+        extras = (self.xml, other, "-", "",
+                  os.path.join(self.work.name, "nope"))
+        shapes = (lambda x: [cve, x],
+                  lambda x: [x, cve],
+                  lambda x: ["--", cve, x],
+                  lambda x: [cve, "--", x],
+                  lambda x: ["-p", "x", cve, x],
+                  lambda x: ["-p", "x", "--", cve, x],
+                  lambda x: [cve, x, x])
+        for shape in shapes:
+            seen = set()
+            for extra in extras:
+                args = shape(extra)
+                with self.subTest(args=args):
+                    r = run(args, stdin=FIXTURE.encode())
+                    self.assertEqual(r.returncode, 2)
+                    self.assertEqual(r.stdout, b"")
+                    self.assertIn(b"alas-cve: expected a CVE id", r.stderr)
+                    self.assertIn(b"Usage:", r.stderr)
+                    seen.add(r.stderr)
+            self.assertEqual(len(seen), 1, shape(""))
+
+    def test_no_option_names_a_file(self):
+        cve = "CVE-2026-68138"
+        for args in (["-f", self.xml, cve], ["--file", self.xml, cve],
+                     ["--file=" + self.xml, cve], ["-i", self.xml, cve],
+                     ["-f" + self.xml, cve]):
+            with self.subTest(args=args):
+                r = run(args, stdin=FIXTURE.encode())
+                self.assertEqual(r.returncode, 2)
+                self.assertEqual(r.stdout, b"")
+                self.assertIn(b"alas-cve: unknown option", r.stderr)
+
+    def test_usage_offers_no_file_argument(self):
+        r = run(["-h"])
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.split(b"\n")[0],
+                         b"Usage:\talas-cve [-h] [-p pattern] cve")
+        self.assertIn(b"from standard input, and from nowhere else",
+                      b" ".join(r.stdout.split()))
+
+    def test_empty_input_is_an_error_not_a_miss(self):
+        # What a failed fetch leaves on the pipe.
+        r = run(["CVE-2026-68138"])
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, b"")
+        self.assertIn(b"alas-cve: cannot parse standard input", r.stderr)
+
+    def test_gzip_is_recognised_when_the_pipe_starts_with_one_byte(self):
+        data = gzip.compress(FIXTURE.encode())
+        proc = subprocess.Popen(
+            [SCRIPT, "CVE-2026-68138"], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(proc.kill)
+        proc.stdin.write(data[:1])
+        proc.stdin.flush()
+        time.sleep(0.5)
+        out, err = proc.communicate(data[1:], timeout=30)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertEqual(out.decode(), ROWS_68138)
 
     def test_same_advisory_repeated_in_the_feed_yields_one_row(self):
         with open(self.xml, "w", encoding="utf-8") as f:
             f.write(document(*(FIXTURE.split("<updates>", 1)[1]
                                .rsplit("</updates>", 1)[0],) * 2))
-        r = run(["CVE-2026-68138", self.xml])
+        r = feed(["CVE-2026-68138"], self.xml)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.decode(), ROWS_68138)
 
@@ -258,7 +330,7 @@ class AlasCveTest(unittest.TestCase):
             f.write(document(advisory(
                 "ALAS2023-2026-0001", "2026/08/31 09:00:00", "Low", "t",
                 ["CVE-2026-68138"], [("kernel", "6.1.1", "1.amzn2023")])))
-        r = run(["CVE-2026-68138", self.xml])
+        r = feed(["CVE-2026-68138"], self.xml)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
             r.stdout.decode().split("\t")[1], "2026/08/31 09:00:00"
@@ -270,11 +342,12 @@ class AlasCveTest(unittest.TestCase):
                 "X", "2026-01-01 00:00:00", "Low", "t",
                 ["CVE-2026-68138"], [("kernel", "6.1.1", "1.amzn2023")]
             ).replace("<id>X</id>", "")))
-        r = run(["CVE-2026-68138", self.xml])
+        r = feed(["CVE-2026-68138"], self.xml)
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, b"")
         self.assertIn(b"alas-cve:", r.stderr)
         self.assertNotIn(b"Traceback", r.stderr)
+        self.assertNotIn(b"internal error", r.stderr)
 
     def test_corrupt_gzip_body_exits_2_with_a_message(self):
         gz = os.path.join(self.work.name, "updateinfo.xml.gz")
@@ -283,42 +356,42 @@ class AlasCveTest(unittest.TestCase):
         with open(gz, "r+b") as f:
             f.seek(40)
             f.write(b"\xff" * 32)
-        r = run(["CVE-2026-68138", gz])
+        r = feed(["CVE-2026-68138"], gz)
         self.assertEqual(r.returncode, 2)
-        self.assertIn(b"alas-cve:", r.stderr)
+        self.assertEqual(r.stdout, b"")
+        self.assertIn(b"alas-cve: cannot read standard input", r.stderr)
+        self.assertNotIn(b"internal error", r.stderr)
         self.assertNotIn(b"Traceback", r.stderr)
 
     def test_closed_stdout_is_not_reported_as_a_miss(self):
         # Piping into head closes our stdout early; that must not
         # surface as a traceback or as exit 1.
         proc = subprocess.Popen(
-            [SCRIPT, "CVE-2026-68138", self.xml],
+            [SCRIPT, "CVE-2026-68138"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
         )
+        self.addCleanup(proc.kill)
+        # Closed before the script has anything to write, so that it
+        # cannot finish into a pipe that is still open.
         proc.stdout.close()
-        stderr = proc.stderr.read()
-        proc.stderr.close()
-        proc.wait(timeout=30)
+        proc.stdout = None
+        _, stderr = proc.communicate(FIXTURE.encode(), timeout=30)
         self.assertEqual(proc.returncode, 0, stderr)
         self.assertEqual(stderr, b"")
 
     def test_malformed_xml_exits_2_with_a_message(self):
         with open(self.xml, "w", encoding="utf-8") as f:
             f.write(FIXTURE[: len(FIXTURE) // 2])
-        r = run(["CVE-2026-68138", self.xml])
+        r = feed(["CVE-2026-68138"], self.xml)
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, b"")
-        self.assertIn(b"alas-cve:", r.stderr)
-
-    def test_missing_file_exits_2_with_a_message(self):
-        r = run(["CVE-2026-68138", os.path.join(self.work.name, "nope")])
-        self.assertEqual(r.returncode, 2)
-        self.assertIn(b"alas-cve:", r.stderr)
+        self.assertIn(b"alas-cve: cannot parse standard input", r.stderr)
+        self.assertNotIn(b"internal error", r.stderr)
 
     def test_bad_cve_argument_exits_2(self):
-        r = run(["68138", self.xml])
+        r = feed(["68138"], self.xml)
         self.assertEqual(r.returncode, 2)
         self.assertIn(b"alas-cve:", r.stderr)
 

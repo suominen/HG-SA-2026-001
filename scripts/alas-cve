@@ -20,14 +20,14 @@ PROG = "alas-cve"
 DEFAULT_PATTERN = r"^kernel(\d+\.\d+)?$"
 
 USAGE = """\
-Usage:\t%(prog)s [-h] [-p pattern] cve [file]
+Usage:\t%(prog)s [-h] [-p pattern] cve
 
 List the Amazon Linux advisories whose references name the given CVE,
 one line per advisory and matching package, tab-separated: advisory
 id, issue date, severity, package name, version-release.  Read
-updateinfo.xml (optionally gzip-compressed) from file, or from
-standard input when no file is given or file is "-".  Rows are
-ordered by issue date, so the first row is the earliest fix.
+updateinfo.xml (optionally gzip-compressed) from standard input, and
+from nowhere else.  Rows are ordered by issue date, so the first row
+is the earliest fix.
 
 The advisory's own package list is what gets reported.  A line-
 oriented grep over updateinfo.xml pairs one advisory's CVE references
@@ -86,8 +86,12 @@ def parse_args(argv):
             usage_error("unknown option: %s" % arg)
         else:
             positional.append(arg)
-    if len(positional) not in (1, 2):
-        usage_error("expected a CVE id and an optional file")
+    # No input argument: the headless run may call this with any
+    # arguments, and a path here would open any file it names --
+    # telling whether it exists and where it stops being XML, and
+    # printing rows out of one shaped like updateinfo.xml.
+    if len(positional) != 1:
+        usage_error("expected a CVE id and nothing else")
     cve = positional[0].upper()
     if not CVE_RE.match(cve):
         usage_error("not a CVE id: %s" % positional[0])
@@ -95,26 +99,41 @@ def parse_args(argv):
         name_re = re.compile(pattern)
     except re.error as e:
         usage_error("bad pattern %r: %s" % (pattern, e))
-    path = positional[1] if len(positional) == 2 else None
-    return cve, name_re, pattern, path
+    return cve, name_re, pattern
 
 
-def open_input(path):
+class Prefixed(io.RawIOBase):
+    """The bytes in head, then whatever rest still holds."""
+
+    def __init__(self, head, rest):
+        self.head = head
+        self.rest = rest
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        if self.head:
+            n = min(len(buffer), len(self.head))
+            buffer[:n] = self.head[:n]
+            self.head = self.head[n:]
+            return n
+        return self.rest.readinto1(buffer)
+
+
+def open_input():
     """Return (stream, source name); the stream is gunzipped if needed."""
-    if path is None or path == "-":
-        if sys.stdin is None:
-            raise InputError("standard input is closed")
-        stream = sys.stdin.buffer
-        source = "standard input"
-    else:
-        source = path
-        try:
-            stream = open(path, "rb")
-        except OSError as e:
-            raise InputError("cannot read %s: %s" % (path, e.strerror))
+    if sys.stdin is None:
+        raise InputError("standard input is closed")
+    stream = sys.stdin.buffer
+    source = "standard input"
     if not isinstance(stream, io.BufferedReader):
         stream = io.BufferedReader(stream)
-    if stream.peek(2)[:2] == b"\x1f\x8b":
+    # read(), not peek(): a pipe may hand over one byte first, and
+    # peek() returns what a single read gave it.
+    head = stream.read(2)
+    stream = io.BufferedReader(Prefixed(head, stream))
+    if head == b"\x1f\x8b":
         stream = gzip.GzipFile(fileobj=stream)
     return stream, source
 
@@ -224,8 +243,8 @@ def emit(rows):
 
 
 def run(argv):
-    cve, name_re, pattern, path = parse_args(argv)
-    stream, source = open_input(path)
+    cve, name_re, pattern = parse_args(argv)
+    stream, source = open_input()
     rows, filtered = scan(stream, source, cve, name_re)
     if rows:
         emit(rows)

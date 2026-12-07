@@ -31,7 +31,8 @@
 
             # The auto-update wrapper and the lookup recipes in CLAUDE.md:
             # jq assembles the headless allowlist, xq (sibprogrammer's; the
-            # nixpkgs attr is xq-xml) answers the Rocky changelog XPath,
+            # nixpkgs attr is xq-xml) answers the Rocky changelog XPath
+            # for scripts/xpath,
             # rpm provides rpmsort for EL build ordering, python3 runs
             # scripts/alas-cve and `make check`. The rest are the base
             # tools the recipes and helpers pipe through; listed so the

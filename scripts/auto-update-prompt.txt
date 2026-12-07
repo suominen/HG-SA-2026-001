@@ -95,7 +95,7 @@ command that writes: `git add` and `git commit` are refused. The wrapper
 commits what you leave edited (step 5).
 
 Allowlisted tools: Edit, WebFetch (the scripts/fetch-origins hosts
-only), and in Bash date, rm, grep, sort, jq, xz -dc (a bare stdin filter
+only), and in Bash `date -u +%F` (that form only), rm, grep, sort, jq, xz -dc (a bare stdin filter
 only), @HELPERS@/fetch, @HELPERS@/scratch, the @HELPERS@/ helpers named
 below, and `@HELPERS@/git-read` for every git command (plain `git` is
 refused). curl, tee, python3, awk, sed and cat are NOT allowlisted — if
@@ -375,7 +375,8 @@ works without them.
    rather than appending. Never write "no change", "unchanged", or
    similar run-outcome prose — an entry that is still accurate reports
    that by staying untouched. If you make content changes (a Current
-   version bump counts), bump the `lastmod` date in the front-matter.
+   version bump counts), bump the `lastmod` date in the front-matter
+   (today's UTC date; `date -u +%F` prints it).
    If nothing changed, leave the file alone — don't bump `lastmod` on
    a no-op run.
 

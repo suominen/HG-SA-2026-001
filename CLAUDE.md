@@ -323,6 +323,12 @@ per-distro facts.
 `sort` is allowed only as a stdin filter: `sort`, `sort -u` and
 `sort -V`. `sort -o` is refused.
 
+`date` is allowed as `date -u +%F` (its `-f` option is refused).
+`xq` is not allowlisted (it reads any file named after its query):
+XPath queries go through
+`~/src/HG-SA-2026-001/scripts/xpath [-n] [-s <name>] <query>`, which runs it on
+standard input, or with `-s` on `.scratch/<name>`.
+
 ## Conventions for status entries
 
 A *Status* cell is the emoji plus its one-word verdict, optionally

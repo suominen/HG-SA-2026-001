@@ -1,0 +1,130 @@
+#!/bin/sh
+# @(#)$KimmoSuominen$
+#
+# Answer an XPath query against the XML on standard input, or in a
+# file in the .scratch directory: the headless auto-update agent's
+# only way to run xq, which opens any file it is given.
+#
+# 20261207  Kimmo Suominen
+#
+
+set -eu
+
+PATH=/bin:/usr/bin:/usr/local/bin:/usr/pkg/bin
+export PATH
+
+PROG="${0##*/}"
+
+die()
+{
+    echo "${PROG}: ${*}" 1>&2
+    exit 1
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [-n] [-s name] query
+
+Print what the XPath query selects from the XML document on standard
+input: the text of each node, one per line. With -s the document is
+.scratch/<name> in the current directory instead, which must be the
+top of a git checkout; name is held to what scripts/scratch accepts,
+and the file must be a plain file, so nothing outside .scratch is
+ever opened. No other file can be named: xq itself reads any path
+given after the query. xq exits 0 whether or not anything matched --
+read the output, not the status.
+
+Options:
+-h	Show this help
+-n	Print each node as XML rather than its text
+-s	Read .scratch/<name> rather than standard input
+EOF
+}
+
+node=
+name=
+named=
+
+while getopts hns: opt
+do
+    case "${opt}" in
+    h)  usage; exit 0;;
+    n)  node=true;;
+    s)  name="${OPTARG}"; named=true;;
+    *)  usage 1>&2; exit 2;;
+    esac
+done
+shift $((${OPTIND} - 1))
+
+if [ $# -ne 1 ]
+then
+    usage 1>&2
+    exit 2
+fi
+
+query="${1}"
+if [ -z "${query}" ]
+then
+    die 'Empty query'
+fi
+
+if ${named:-false}
+then
+    case "${name}" in
+    [A-Za-z0-9]*)
+	;;
+    *)
+	die "Invalid name: ${name}"
+	;;
+    esac
+    case "${name}" in
+    *[!A-Za-z0-9._-]*)
+	die "Invalid name: ${name}"
+	;;
+    esac
+
+    if [ ! -e .git ]
+    then
+	die 'Not at the top of a git checkout'
+    fi
+
+    # A link in place of the directory or the file would lead the
+    # read elsewhere.
+    if [ -h .scratch ]
+    then
+	die 'Refusing to read through a symlink: .scratch'
+    fi
+
+    file=".scratch/${name}"
+    if [ -h "${file}" ]
+    then
+	die "Refusing to read through a symlink: ${file}"
+    fi
+    if [ ! -f "${file}" ]
+    then
+	die "No such scratch file: ${file}"
+    fi
+fi
+
+command -v xq > /dev/null ||
+die 'xq is required'
+
+if ${named:-false}
+then
+    exec < "${file}"
+fi
+
+# The query goes in as the option's own value (--xpath=...), so one
+# that starts with a dash is still a query, and xq gets no operand:
+# an operand is a file for it to read.
+#
+# xq reads through cat, so that its input is always a pipe: on a
+# terminal, or the /dev/null a command run without a pipe gets, it
+# would print its own usage and exit 0. An empty pipe prints nothing.
+if ${node:-false}
+then
+    cat | xq --node --xpath="${query}"
+else
+    cat | xq --xpath="${query}"
+fi
