@@ -3,7 +3,7 @@ title: "HG-SA-2026-001 — Mercurial 7.2.6 security release (4 advisories)"
 description: "Mercurial code execution through hg archive, parallel updates, and .hgsub (HG-SA-2026-001 to HG-SA-2026-004), fixed in Mercurial 7.2.6 — upstream Mercurial, Debian, FreeBSD ports, NixOS, OpenBSD ports, and pkgsrc patch status tracker"
 layout: "single"
 date: 2026-12-03
-lastmod: 2026-12-06
+lastmod: 2026-12-07
 cover:
   image: "hg-sa-2026-001-tracker.png"
   alt: "HG-SA-2026-001 — Mercurial 7.2.6 security release tracker"
@@ -103,7 +103,7 @@ became available.
 | Debian | 13 (trixie) | `7.0.1-2+deb13u2` | `7.0.1-2+deb13u2` | 2026-12-03 | :white_check_mark: Fixed — DSA-6679-1 |
 | Debian | 12 (bookworm) | `6.3.2-1+deb12u1` | — | — | :x: Vulnerable |
 | FreeBSD ports | `main` | `7.2.6` | `7.2.6` | 2026-12-06 | :white_check_mark: Fixed |
-| FreeBSD ports | `2026Q4` | `7.2.4_1` | — | — | :x: Vulnerable |
+| FreeBSD ports | `2026Q4` | `7.2.6` | `7.2.6` | 2026-12-06 | :white_check_mark: Fixed |
 | NixOS | `nixos-unstable` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging` |
 | NixOS | `nixos-unstable-small` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging` |
 | NixOS | `nixos-26.11` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging-26.11` |
@@ -156,10 +156,9 @@ them under temporary names on the `mercurial` source package's page.
 
 ### FreeBSD ports
 
-The port is `devel/mercurial`. `main` carries 7.2.6; the `2026Q4`
-quarterly branch, which the default package set builds from, gets it
-once the fix is merged from `main`. Binary packages follow the ports
-tree by a few days.
+The port is `devel/mercurial`. Both `main` and the `2026Q4` quarterly
+branch, which the default package set builds from, carry 7.2.6.
+Binary packages follow the ports tree by a few days.
 
 FreeBSD's vulnerability database (VuXML) has no entry for these
 advisories, so `pkg audit` does not flag an installed `mercurial`.
@@ -381,6 +380,8 @@ reproduced. Most readers never need it.
     in the port names a tracked advisory.
   - `main` reached 7.2.6 in commit `c9ef5bd0bb3a`, dated 2026-12-06 —
     that row's *Fixed since*.
+  - `2026Q4` reached 7.2.6 via the merge from head in commit
+    `27592cbb5829`, dated 2026-12-06 — that row's *Fixed since*.
   - `security/vuxml/vuln/2026.xml` on `origin/main` has no entry
     naming one either.
 - **NixOS channels** (local nixpkgs clone at each channel's revision,
