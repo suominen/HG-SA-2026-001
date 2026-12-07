@@ -1,0 +1,513 @@
+#!/bin/sh
+# @(#)$KimmoSuominen$
+#
+# Run one read-only git command with vetted options, for the headless
+# auto-update agent: its only way to run git.
+#
+# 20261207  Kimmo Suominen
+#
+
+set -eu
+
+PATH=/bin:/usr/bin:/usr/local/bin:/usr/pkg/bin
+export PATH
+
+PROG="${0##*/}"
+
+CLONES="${0%/*}/git-clones"
+
+refuse()
+{
+    echo "${PROG}: ${*}" 1>&2
+    exit 2
+}
+
+usage()
+{
+    cat <<EOF
+Usage:	${PROG} [-h] [-C clone] subcommand [arg ...]
+
+Run git subcommand in the current directory, or with -C in a clone
+listed in ${CLONES##*/} next to this script (one path per line,
+~/ for the home directory, # for a comment). No other directory can
+be named: a repository's own configuration can make git run a
+program.
+
+The subcommands are the ones that only read: branch and tag (listing
+only), cat-file, describe, diff, for-each-ref, grep, log, ls-tree,
+merge-base, rev-parse, show and status. Each takes only the options
+this script knows for it, spelled in full, a long option's value
+joined to it with = (--format='%h %s'). Everything else is refused
+with exit status 2, among it --output (which writes a file), diff
+--no-index (which reads any two files) and grep -O (which runs a
+program). After -- every argument is a path.
+
+With a plain git in its allowlist the unattended agent had all of
+those.
+
+Options:
+-C	Run in this clone instead of the current directory
+-h	Show this help
+EOF
+}
+
+# True when the value is a non-empty string of digits.
+digits()
+{
+    case "${1}" in
+    ''|*[!0-9]*)
+	return 1
+	;;
+    esac
+}
+
+# True when the argument is a dash and one or more of the letters.
+flags()
+{
+    local arg letters
+
+    arg="${1#-}"
+    letters="${2}"
+    case "${arg}" in
+    ''|*[!${letters}]*)
+	return 1
+	;;
+    esac
+}
+
+# log and show.
+opt_log()
+{
+    case "${1}" in
+    --abbrev-commit|--all|--all-match|--ancestry-path|--branches\
+    |--cherry-pick|--date-order|--decorate|--extended-regexp\
+    |--first-parent|--fixed-strings|--follow|--full-history\
+    |--invert-grep|--left-right|--merges|--name-only|--name-status\
+    |--no-abbrev-commit|--no-decorate|--no-merges|--no-patch|--numstat\
+    |--oneline|--patch|--perl-regexp|--pickaxe-all|--pickaxe-regex\
+    |--regexp-ignore-case|--remotes|--reverse|--shortstat|--stat\
+    |--tags|--topo-order)
+	;;
+    --abbrev=*|--after=*|--author=*|--before=*|--branches=*\
+    |--committer=*|--date=*|--decorate=*|--diff-filter=*|--format=*\
+    |--glob=*|--grep=*|--max-count=*|--pretty=*|--remotes=*|--since=*\
+    |--skip=*|--tags=*|--unified=*|--until=*)
+	;;
+    -E|-F|-P|-i|-n|-p|-s|-G|-S|-G?*|-S?*)
+	;;
+    -n?*)
+	digits "${1#-n}"
+	;;
+    -U?*)
+	digits "${1#-U}"
+	;;
+    -[0-9]*)
+	digits "${1#-}"
+	;;
+    *)
+	return 1
+	;;
+    esac
+}
+
+opt_diff()
+{
+    case "${1}" in
+    --cached|--exit-code|--ignore-all-space|--ignore-blank-lines\
+    |--ignore-space-change|--name-only|--name-status|--no-patch\
+    |--numstat|--patch|--quiet|--shortstat|--staged|--stat|--summary\
+    |--word-diff)
+	;;
+    --diff-filter=*|--stat=*|--unified=*|--word-diff=*)
+	;;
+    -b|-p|-s|-w)
+	;;
+    -U?*)
+	digits "${1#-U}"
+	;;
+    *)
+	return 1
+	;;
+    esac
+}
+
+opt_status()
+{
+    case "${1}" in
+    --branch|--ignored|--long|--porcelain|--short)
+	;;
+    --porcelain=*|--untracked-files=*)
+	;;
+    -uall|-unormal|-uno)
+	;;
+    *)
+	flags "${1}" bs
+	;;
+    esac
+}
+
+opt_describe()
+{
+    case "${1}" in
+    --all|--always|--contains|--exact-match|--first-parent|--long|--tags)
+	;;
+    --abbrev=*|--candidates=*|--exclude=*|--match=*)
+	;;
+    *)
+	return 1
+	;;
+    esac
+}
+
+# Shared by branch, for-each-ref and tag.
+opt_refs()
+{
+    case "${1}" in
+    --contains|--ignore-case|--merged|--no-contains|--no-merged\
+    |--points-at)
+	;;
+    --contains=*|--format=*|--merged=*|--no-contains=*|--no-merged=*\
+    |--points-at=*|--sort=*)
+	;;
+    *)
+	return 1
+	;;
+    esac
+}
+
+opt_for_each_ref()
+{
+    case "${1}" in
+    --count=*)
+	;;
+    *)
+	opt_refs "${1}"
+	;;
+    esac
+}
+
+opt_branch()
+{
+    case "${1}" in
+    --all|--list|--remotes)
+	;;
+    --*)
+	opt_refs "${1}"
+	;;
+    *)
+	flags "${1}" alrv
+	;;
+    esac
+}
+
+opt_tag()
+{
+    case "${1}" in
+    --list|-l|-i)
+	;;
+    *)
+	opt_refs "${1}"
+	;;
+    esac
+}
+
+opt_merge_base()
+{
+    case "${1}" in
+    --all|--is-ancestor|-a)
+	;;
+    *)
+	return 1
+	;;
+    esac
+}
+
+opt_rev_parse()
+{
+    case "${1}" in
+    --abbrev-ref|--quiet|--short|--symbolic|--symbolic-full-name\
+    |--verify|-q)
+	;;
+    --short=*)
+	;;
+    *)
+	return 1
+	;;
+    esac
+}
+
+opt_cat_file()
+{
+    case "${1}" in
+    -e|-p|-s|-t)
+	;;
+    *)
+	return 1
+	;;
+    esac
+}
+
+opt_ls_tree()
+{
+    case "${1}" in
+    --abbrev|--full-name|--full-tree|--long|--name-only|--name-status)
+	;;
+    --abbrev=*)
+	;;
+    *)
+	flags "${1}" dlrt
+	;;
+    esac
+}
+
+opt_grep()
+{
+    case "${1}" in
+    --all-match|--and|--basic-regexp|--break|--count|--extended-regexp\
+    |--files-with-matches|--files-without-match|--fixed-strings\
+    |--full-name|--function-context|--heading|--ignore-case\
+    |--invert-match|--line-number|--name-only|--not|--only-matching\
+    |--or|--perl-regexp|--show-function|--word-regexp)
+	;;
+    --after-context=*|--before-context=*|--context=*|--max-count=*\
+    |--max-depth=*)
+	;;
+    -A|-B|-C|-e|-m)
+	;;
+    -[ABCm]?*)
+	digits "${1#-?}"
+	;;
+    -[0-9]*)
+	digits "${1#-}"
+	;;
+    *)
+	flags "${1}" EFGHILPWchilnopqvw
+	;;
+    esac
+}
+
+# True for an option that git gives the next argument to, whatever
+# that argument is: read as anything else here, a -- after it would
+# end the checks one argument before git stops reading options.
+takes_value()
+{
+    case "${sub}:${1}" in
+    log:-[GSn]|show:-[GSn]|grep:-[ABCem])
+	return 0
+	;;
+    branch:--*|for-each-ref:--*|tag:--*)
+	case "${1}" in
+	--contains|--merged|--no-contains|--no-merged|--points-at)
+	    return 0
+	    ;;
+	esac
+	;;
+    esac
+    return 1
+}
+
+# git diff compares two files outside any repository, as with
+# --no-index, when it is given two paths and one is outside the
+# working tree.
+outside()
+{
+    case "${1}" in
+    /*|..|../*|*/..|*/../*)
+	return 0
+	;;
+    esac
+    return 1
+}
+
+if [ "${1-}" = -h ]
+then
+    usage
+    exit 0
+fi
+
+dir=
+if [ "${1-}" = -C ]
+then
+    if [ $# -lt 2 ]
+    then
+	refuse '-C needs a clone'
+    fi
+    asked="${2}"
+    shift 2
+
+    want="${asked}"
+    case "${want}" in
+    '~/'*)
+	want="${HOME}/${want#??}"
+	;;
+    esac
+    want="${want%/}"
+    if [ -r "${CLONES}" ]
+    then
+	while read -r line || [ -n "${line}" ]
+	do
+	    case "${line}" in
+	    '~/'*)
+		line="${HOME}/${line#??}"
+		;;
+	    esac
+	    line="${line%/}"
+	    # Anything but an absolute path names no clone: a comment,
+	    # a blank line.
+	    case "${line}" in
+	    /*)
+		;;
+	    *)
+		continue
+		;;
+	    esac
+	    if [ "${line}" = "${want}" ]
+	    then
+		dir="${line}"
+		break
+	    fi
+	done < "${CLONES}"
+    fi
+    if [ -z "${dir}" ]
+    then
+	refuse "Not a clone listed in ${CLONES##*/}: ${asked}"
+    fi
+fi
+
+if [ $# -lt 1 ]
+then
+    refuse 'No subcommand'
+fi
+sub="${1}"
+shift
+
+# What this script adds after the subcommand: branch and tag are
+# held to listing, where a name is a pattern and never a ref to
+# make, and the commands that produce diffs run no program that a
+# repository's configuration or attributes name for it.
+added=
+case "${sub}" in
+branch|tag)
+    check="opt_${sub}"
+    added=--list
+    ;;
+log|show)
+    check=opt_log
+    added='--no-ext-diff --no-textconv'
+    ;;
+diff)
+    check=opt_diff
+    added='--no-ext-diff --no-textconv'
+    ;;
+describe|grep|status)
+    check="opt_${sub}"
+    ;;
+cat-file)
+    check=opt_cat_file
+    ;;
+for-each-ref)
+    check=opt_for_each_ref
+    ;;
+ls-tree)
+    check=opt_ls_tree
+    ;;
+merge-base)
+    check=opt_merge_base
+    ;;
+rev-parse)
+    check=opt_rev_parse
+    ;;
+*)
+    refuse "Not a subcommand this script runs: ${sub}"
+    ;;
+esac
+
+paths=false
+value=false
+for arg
+do
+    if ${paths}
+    then
+	:
+    elif ${value}
+    then
+	case "${arg}" in
+	-*)
+	    refuse "Not a value this script passes to git ${sub}" \
+		"apart from its option: ${arg}"
+	    ;;
+	esac
+	value=false
+	continue
+    elif [ "${arg}" = -- ]
+    then
+	paths=true
+	continue
+    else
+	case "${arg}" in
+	-*)
+	    if ! "${check}" "${arg}"
+	    then
+		refuse "Not an option this script passes to" \
+		    "git ${sub}: ${arg}"
+	    fi
+	    case "${arg}" in
+	    --format=*%G*|--pretty=*%G*|--format=*'%(signature'*)
+		refuse "Not a format this script passes to" \
+		    "git ${sub}: ${arg}"
+		;;
+	    esac
+	    if takes_value "${arg}"
+	    then
+		value=true
+	    fi
+	    continue
+	    ;;
+	esac
+    fi
+    if [ "${sub}" = diff ] && outside "${arg}"
+    then
+	refuse "Not a path inside the checkout: ${arg}"
+    fi
+done
+
+# The caller's environment names no repository, pager or
+# configuration for git. git fetches nothing by itself (a partial
+# clone would, running the upload-pack command its configuration
+# names) and reads no object in place of another.
+for var in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p')
+do
+    unset "${var}"
+done
+GIT_NO_LAZY_FETCH=1
+GIT_NO_REPLACE_OBJECTS=1
+export GIT_NO_LAZY_FETCH GIT_NO_REPLACE_OBJECTS
+
+# No repository names a program for git to run: one to ask for
+# changed files, one to check a signature (a format's %G and
+# %(signature) placeholders are refused above as well). diff and
+# status leave the index as it is, so no hook runs for a change to
+# it. In the current directory git runs only
+# in a checkout, never in a bare repository that directory happens
+# to be; a listed clone may be bare.
+set -- -c core.fsmonitor=false \
+    -c log.showSignature=false -c gpg.program=false \
+    -c gpg.ssh.program=false -c gpg.x509.program=false \
+    -c diff.autoRefreshIndex=false --no-pager --no-optional-locks \
+    "${sub}" ${added} "${@}"
+if [ -n "${dir}" ]
+then
+    set -- -C "${dir}" "${@}"
+else
+    set -- -c safe.bareRepository=explicit "${@}"
+fi
+
+# Outside a working tree git diff compares any two files it is given.
+if [ "${sub}" = diff ] &&
+    [ "$(git ${dir:+-C "${dir}"} -c safe.bareRepository=explicit \
+	rev-parse --is-inside-work-tree 2>/dev/null)" != true ]
+then
+    refuse 'git diff runs only in a working tree'
+fi
+
+exec git "${@}"

@@ -47,11 +47,11 @@ tracked distributions pick up Mercurial 7.2.6 or backport the four
 fixes.
 
 **In an interactive session**, rebuild with `make build` and publish
-with `make dist` — publishing is externally visible, so ask first.
-**In the scheduled headless run**, do neither: edit and commit onto the
-`auto-update` branch and stop. `make` is deliberately absent from that
-run's allowlist, and the publish happens later, from a human-reviewed
-merge.
+with `make dist` — publishing is externally visible, so ask first. **In
+the scheduled headless run**, do neither: edit the pages, leave a commit
+message and stop; the wrapper commits onto `auto-update`. `make` is
+deliberately absent from that run's allowlist, and the publish happens
+later, from a human-reviewed merge.
 
 A scheduled background agent runs against this repo to refresh the
 tracker on its own. If you find the file has been edited since you
@@ -87,7 +87,9 @@ follow `~/src/cve-tracker-template/LIFECYCLE.md` § "Retiring a tracker".
 │   ├── tracked-ids                              # the four HG-SA ids the lookups search for
 │   ├── fetch                                    # the agent's only web client: listed origins only
 │   ├── fetch-origins                            # the origins fetch and WebFetch may reach
-│   ├── scratch                                  # stdin -> .scratch-<name> in the worktree
+│   ├── scratch                                  # stdin -> .scratch/<name> in the worktree
+│   ├── git-read                                 # the agent's only git: read-only subcommands, vetted options
+│   ├── git-clones                               # the clones git-read -C may enter
 │   ├── alas-cve                                 # kernel-tracker helper; unused here, carried from the template
 │   ├── check-shape                              # prose and log size, group order (`make check`)
 │   └── table-groups                             # the groups in table order, read by check-shape
@@ -273,7 +275,7 @@ Don't "fix" that.
 The **Current version** column is **live**: refresh it for **every**
 row on every run — upstream point releases and distro package versions
 alike — and record any movement. A Current-version bump alone is a
-real content change: commit it and bump `lastmod`. The **verdict
+real content change: record it and bump `lastmod`. The **verdict
 columns are sticky**: *First fixed*, *Fixed since*, and *Status*
 change **only** when a row actually flips (see *What flips a
 verdict*). A version bump that does not carry the fix moves the
@@ -302,11 +304,17 @@ advance on nearly every run.
 
 `xz -dc`, `grep`, `sort`, and `jq` are in the headless allowlist —
 use them for the snapshot pulls, `xz -dc` only as a bare stdin filter
-(`… | xz -dc | …`). `curl` and `tee` are not: every web request goes
+(`… | xz -dc | …`). `curl`, `tee` and `git`
+are not: every git command goes through
+`~/src/HG-SA-2026-001/scripts/git-read [-C <clone>] <subcommand> …`, which
+runs the subcommands that only read, with the options it knows for
+each, in the worktree or in a clone listed in `scripts/git-clones`
+(`git-read -h` names them); every
+web request goes
 through `~/src/HG-SA-2026-001/scripts/fetch <url>` (`-I` for headers
 only), and a scratch file is written with
 `… | ~/src/HG-SA-2026-001/scripts/scratch <name>`, which saves
-standard input as `.scratch-<name>` in the worktree (a `>` redirection
+standard input as `.scratch/<name>` in the worktree (a `>` redirection
 into the worktree is refused). `awk`, `sed`, `python3`, and `cat` are
 not allowlisted either; the recipes below never need them. Pull only
 Mercurial versions and advisory state — the tracker records no other
@@ -406,7 +414,7 @@ explicitly (`6daa7f0` on `master`, `38fa3e0` on `bookworm-6.8`) rather
 than relying on the order of an `A / B` list. `scripts/check-shape`
 (run by `make check`) enforces these limits and the eight-line limit on
 per-distro paragraphs and bullets. The headless agent runs it on
-every run, before committing, and fixes what it lists. The
+every run, before it finishes, and fixes what it lists. The
 auto-update wrapper runs it again afterwards as the backstop, on
 every run in which the worktree's page differs from `origin/main`,
 and fails the unit while the page does not pass.
@@ -428,7 +436,8 @@ other line exactly as it was.
 
 Dates in the prose are **first-seen / last-changed**, not "today". Only move
 a date when the fact it qualifies changes. If the entire run is a no-op,
-leave the file alone and don't commit — don't bump `lastmod`.
+leave the file alone — nothing is then committed — and don't bump
+`lastmod`.
 
 ## "Fixed since" is derived, never "today"
 
@@ -619,7 +628,7 @@ next point release or an unrelated cleanup. The wanted commit is the
 bump to the first fixed version, or the one adding the CVE patch:
 
 ```sh
-git -C ~/src/nixos/nixpkgs log --format='%H %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/nixos/nixpkgs log --format='%H %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial
 ```
 
 ```sh
@@ -632,9 +641,9 @@ to the bucket as `nixos-<x>` → `nixos/<x>/` and `nixpkgs-unstable` →
 
 **Invoke it by that absolute primary-checkout path, never as
 `./scripts/…`.** A routine run executes inside the auto-update worktree,
-where `scripts/` is agent-writable on the `auto-update` branch; the
-wrapper's guard only compares it against `origin/main` once at start-up,
-so only the primary checkout's copy is reliably the reviewed one. This is
+where `scripts/` is the `auto-update` branch's copy; the
+wrapper's guard compares it against `origin/main` only at start-up,
+and the allowlist names only the primary checkout's copy, the reviewed one. This is
 the same reason `ExecStart` points at the primary checkout's wrapper. The
 worktree copy exists so the file is under version control — not to be
 run. The wrapper allowlists each helper by the primary checkout's
@@ -650,14 +659,14 @@ Two things to watch:
   on the release branch and pass that one, or the search will never
   find a containing release.
 - The clone must already contain both the commit and the release
-  revisions. The wrapper fetches it unless another tracker did within
+  revisions. It is fetched before each run unless it was within
   the last two hours; the script fails loudly rather than guessing if
   a revision is missing.
 
 Record the **release name** it prints in the verification log — not
 in *First fixed*, which holds the Mercurial version built at that
 release (the name ends in its revision; read the expression there with
-`git -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix`).
+`~/src/HG-SA-2026-001/scripts/git-read -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix`).
 Never record channel git-revisions in the tracker — they advance on
 nearly every run.
 
@@ -667,8 +676,8 @@ The agent reads package versions from a local nixpkgs clone at
 `~/src/nixos/nixpkgs`. Each channel has a git-revision pointer at
 `https://channels.nixos.org/<channel>/git-revision` (302 →
 `releases.nixos.org`; `scripts/fetch` follows it, both origins being
-listed in `scripts/fetch-origins`). The wrapper
-refreshes the clone every run unless another tracker fetched it within
+listed in `scripts/fetch-origins`). The clone
+is fetched before every run unless it was fetched within
 the last two hours, so a fast-moving channel can still be ahead of it;
 for interactive use refresh it yourself with
 `git -C ~/src/nixos/nixpkgs fetch --quiet origin` first.
@@ -754,7 +763,7 @@ hiding it: follow that merge's second parent. Where the fix sits now
 is the Status note's to say, not the log's:
 
 ```sh
-git -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/staging -- pkgs/by-name/me/mercurial/
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/staging -- pkgs/by-name/me/mercurial/
 ```
 
 A channel that has moved past the clone's last fetch prints an
@@ -792,7 +801,7 @@ entry for the fix is the merge that brought it in, or the commit
 itself if it was pushed directly:
 
 ```sh
-git -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/<branch> -- pkgs/by-name/me/mercurial
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/<branch> -- pkgs/by-name/me/mercurial
 ```
 
 The branch dates also bound the channel dates: no channel can be fixed
@@ -833,15 +842,15 @@ still good. Build the identifier `pkg_info -e` reports by hand,
 Makefile sets one, from three files on each branch:
 
 ```sh
-git -C ~/src/netbsd/pkgsrc show <branch>:devel/py-mercurial/version.mk
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/netbsd/pkgsrc show <branch>:devel/py-mercurial/version.mk
 ```
 
 ```sh
-git -C ~/src/netbsd/pkgsrc show <branch>:devel/py-mercurial/Makefile
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/netbsd/pkgsrc show <branch>:devel/py-mercurial/Makefile
 ```
 
 ```sh
-git -C ~/src/netbsd/pkgsrc show <branch>:lang/python/pyversion.mk
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/netbsd/pkgsrc show <branch>:lang/python/pyversion.mk
 ```
 
 `<NNN>` is `PYTHON_VERSION_DEFAULT` in the last — **314 on trunk, 313
@@ -862,7 +871,7 @@ subject or recency — quarterly commits are titled `Pullup ticket
 version bump, search `version.mk`:
 
 ```sh
-git -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G '^VERSION=' <branch> -- devel/py-mercurial/version.mk
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G '^VERSION=' <branch> -- devel/py-mercurial/version.mk
 ```
 
 It lists every commit that changed `VERSION`, newest first; the
@@ -871,7 +880,7 @@ backport patch, which leaves `VERSION` alone, search the patches for
 each advisory instead:
 
 ```sh
-git -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G 'HG-SA-2026-<nnn>' <branch> -- devel/py-mercurial/patches/
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G 'HG-SA-2026-<nnn>' <branch> -- devel/py-mercurial/patches/
 ```
 
 Record the full identifier, `nbN` included, in the row — that is what
@@ -911,8 +920,8 @@ It reads `devel/mercurial` on both branches and prints the version
 `pkg info` shows — PORTVERSION (or DISTVERSION) with `_N` for a
 PORTREVISION and `,N` for a PORTEPOCH — and the tracked ids any file
 in the port directory names. A `?` means the helper could not work
-the version out safely: read the Makefile with `git -C
-~/src/freebsd/ports show <branch>:devel/mercurial/Makefile`, never
+the version out safely: read the Makefile with
+`~/src/HG-SA-2026-001/scripts/git-read -C ~/src/freebsd/ports show <branch>:devel/mercurial/Makefile`, never
 record `?`.
 
 **A PORTREVISION bump is not a fix.** The port went to 7.2.4_1 on
@@ -925,7 +934,7 @@ found by content; on the quarterly branch the commit is the MFH (merge
 from head), which carries its own date:
 
 ```sh
-git -C ~/src/freebsd/ports log --format='%h %cd %s' --date=short -G '^(PORT|DIST)VERSION=' origin/2026Q4 -- devel/mercurial/Makefile
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/freebsd/ports log --format='%h %cd %s' --date=short -G '^(PORT|DIST)VERSION=' origin/2026Q4 -- devel/mercurial/Makefile
 ```
 
 Binary packages lag the tree by days; the rows record the tree.
@@ -935,7 +944,7 @@ VuXML is FreeBSD's advisory source, and `pkg audit` reads it. Count
 the entries naming a tracked advisory:
 
 ```sh
-git -C ~/src/freebsd/ports show origin/main:security/vuxml/vuln/2026.xml | grep -c -E 'HG-SA-2026-00[1-4]'
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/freebsd/ports show origin/main:security/vuxml/vuln/2026.xml | grep -c -E 'HG-SA-2026-00[1-4]'
 ```
 
 At seed it had none, so `pkg audit` passes a vulnerable `mercurial` —
@@ -965,7 +974,7 @@ read. When the Makefile sets one, add it as `pN` (`7.2.4p0` for
 `REVISION-main = 0`); at seed, on 7.2.6, it sets none:
 
 ```sh
-git -C ~/src/openbsd/ports show origin/master:devel/mercurial/Makefile
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/openbsd/ports show origin/master:devel/mercurial/Makefile
 ```
 
 *Fixed since* for the `-current` row is the commit date on
@@ -973,7 +982,7 @@ git -C ~/src/openbsd/ports show origin/master:devel/mercurial/Makefile
 2026-12-03):
 
 ```sh
-git -C ~/src/openbsd/ports log --format='%h %cd %s' --date=short -G '^MODPY_DISTV' origin/master -- devel/mercurial/Makefile
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/openbsd/ports log --format='%h %cd %s' --date=short -G '^MODPY_DISTV' origin/master -- devel/mercurial/Makefile
 ```
 
 The 8.0 `-stable` row has two sources. The `packages-stable` index
@@ -1188,10 +1197,11 @@ WebFetch, and reading one falsely sees "no advisory".
 
 The auto-update job works in a dedicated git worktree at
 `~/src/auto-update/HG-SA-2026-001`, checked out on a single long-lived
-branch named `auto-update`. The wrapper merges `origin/main` forward
-into that branch each run, then hands off to headless Claude, which
-commits any changes back onto `auto-update` only — never a new branch,
-switch, push, or PR. Merges of `auto-update` into `main` are manual.
+branch named `auto-update`. A run is three stages: the wrapper merges
+`origin/main` forward into that branch, hands off to headless Claude,
+which edits the pages and leaves a commit message, and then commits what
+changed onto `auto-update` only — never a new branch, switch, push, or
+PR. Merges of `auto-update` into `main` are manual.
 
 One-time setup (from the primary checkout at `~/src/HG-SA-2026-001`):
 
@@ -1208,8 +1218,8 @@ must `git remote add origin https://github.com/suominen/HG-SA-2026-001.git` and
 **The sweep runs the wrapper from the primary checkout, not from the
 worktree.**  `ExecStart` points at `<primary>/scripts/auto-update`, and the
 wrapper reads its prompt from there too, so what executes is always code you
-have reviewed and merged to `main`.  The agent can commit to `auto-update`,
-so everything on that branch is untrusted: after merging `origin/main`
+have reviewed and merged to `main`.  What the agent writes is committed to
+`auto-update`, so everything on that branch is untrusted: after merging `origin/main`
 forward the wrapper refuses to run unless the worktree is `origin/main`
 plus changes under `site/content/` — the headless run may edit only the
 `*.md` pages there — and it refuses outright if it was invoked from inside the
@@ -1217,29 +1227,52 @@ worktree at all.  Under `site/content/` it also refuses anything not
 named `*.md` (Hugo runs a `_content.gotmpl` there as a template), a
 `CLAUDE.md` or `CLAUDE.local.md`, anything dot-named (`.claude/`, `.gitattributes`),
 and anything that is not a plain file (a symlink, a nested
-repository).  Before any of that it checks the two pointers the
-agent can rewrite and every git command there runs through: the
+repository).  The commit stage holds what the agent left to the same
+rules before it commits, and refuses the commit otherwise.  Before any
+of that the wrapper checks the two pointers
+every git command there runs through: the
 worktree's `.git` file must name its entry under
 `<primary>/.git/worktrees/`, and that entry must point back at the
 worktree and, through its `commondir`, at `<primary>/.git`.  A
-worktree with a `.git` directory of its own is refused.  The unit
-mounts both pointer files read-only, and the wrapper checks them
-again when the agent has exited.  A wrapper
+worktree with a `.git` directory of its own is refused.  Both pointer
+files are read-only in every stage, and the wrapper checks them
+again at the start of each.  A wrapper
 change therefore takes effect on the next run after you merge it to `main`,
 with no re-exec dance.
 
-The service unit adds a kernel-level backstop — `ProtectSystem=strict` with
-a short `ReadWritePaths` list (the worktree, the `.git` directories git has
-to update, and `~/.claude/session-env`, which Claude Code writes on every
-Bash call).  Without it the guards above are advisory:
-`git log --output` writes anywhere this user can, including over the
-wrapper the sweep runs.  Each repository's `.git/hooks` and `.git/config`
-are handed back as `ReadOnlyPaths`, since nothing in a run needs to write
-either and both are executable code.  The tracker's own
-`.git/info` is read-only too: its `attributes` file would apply to
-every path in the worktree.  `InaccessiblePaths` hides the
-credentials no run needs (`~/.ssh`, the headless token's env file, …).
-The run also gets a `~/.claude/projects` of its own, so it reads no
+Under the guards is a kernel-level boundary, without which they are
+advisory: they rest on Claude Code's permission rules, and one
+command those pass that writes a file (`git log --output` was one)
+writes anywhere this user can.  The
+wrapper starts each stage as a transient systemd unit of its own
+(`systemd-run`), with everything read-only (`ProtectSystem=strict`,
+`ProtectHome=read-only`) except what that stage must write:
+
+- **prepare** — the worktree and the tracker's own `.git`;
+- **agent** — the pages under `site/content/`, the worktree's
+  `.scratch/` directory, and `~/.claude/session-env`, which Claude
+  Code writes on every Bash call.  Not the rest of the worktree (its
+  `.claude/`, `scripts/`, `CLAUDE.md`), and nothing of git's: the
+  agent cannot commit, stage, or touch a ref;
+- **commit** — the tracker's own `.git`.
+
+Where `.git` is writable, its `hooks`, `config` and `info` are not:
+the first two are executable code, and `info/attributes` would apply
+to every path in the worktree.  The shared clones are read-only
+throughout; units of their own fetch them first
+(the `refresh-clone@.service` instances this tracker's unit names).
+`InaccessiblePaths` hides the credentials no stage needs
+(`~/.ssh`, the headless token's env file, …); the token itself is in
+the agent stage's environment only.  The service unit that the sweep
+starts writes nothing: it runs the wrapper, and the stages' output
+comes back into its journal.
+
+A run that fails before its commit (the agent out of budget, a
+refused commit) commits nothing, and the next run discards what it
+left edited, listing it in the journal first.  So does a change made
+by hand in the auto-update worktree: do not edit there.
+
+The agent's stage also gets a `~/.claude/projects` of its own, so it reads no
 other project's transcripts or auto-memory there and writes none (the
 wrapper switches auto-memory off as well).  Its own transcripts — the
 only per-command record of what a run was allowed and refused — are

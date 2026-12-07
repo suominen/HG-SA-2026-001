@@ -146,8 +146,8 @@ older base rather than as a version bump. Read the expression before
 calling a row either way.
 
 Channel revisions are read from channels.nixos.org and resolved in the
-local clone, which is never fetched here; refresh it yourself, or let
-the auto-update wrapper do it. A clone not fetched in the last 24
+local clone, which is never fetched here; refresh it yourself; a
+scheduled run has it fetched first. A clone not fetched in the last 24
 hours draws a warning, since branch rows may then be stale.
 
 A channel whose pointer names a commit the clone does not have yet
@@ -318,7 +318,7 @@ die "Cannot read ${IDS}"
 nixpkgs_git rev-parse --git-dir > /dev/null 2>&1 ||
 die "Not a git clone: ${NIXPKGS}"
 
-# The wrapper fetches the clone before each scheduled run; a stale one
+# The clone is fetched before each scheduled run; a stale one
 # still resolves branch:... rows, just to an old tip.
 gitdir="$(nixpkgs_git rev-parse --absolute-git-dir)"
 if [ -z "$(find "${gitdir}/FETCH_HEAD" -mmin -1440 2> /dev/null)" ]
@@ -402,8 +402,8 @@ do
 	;;
     esac
 
-    # A channel pointer can move past the clone's last fetch -- the
-    # wrapper skips the fetch when another tracker made one recently.
+    # A channel pointer can move past the clone's last fetch -- a
+    # run's fetch is skipped when there was one in the last two hours.
     # Report it and carry on, so the other channels still print.
     if ! nixpkgs_git cat-file -e "${rev}^{commit}" 2> /dev/null
     then

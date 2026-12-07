@@ -176,9 +176,10 @@ mails the summary.
 - **Automated maintenance:** the `pending-auto-updates` sweep
   (`~/src/pending-auto-updates`, twice daily) runs
   `scripts/auto-update`, which merges `origin/main` into a dedicated
-  long-lived `auto-update` branch in a separate worktree and hands off
-  to headless Claude with `scripts/auto-update-prompt.txt`. The agent
-  only commits onto `auto-update` — it does not push or open PRs.
+  long-lived `auto-update` branch in a separate worktree, hands off
+  to headless Claude with `scripts/auto-update-prompt.txt`, and
+  commits what the agent changed onto `auto-update` only — nothing
+  is pushed and no PR is opened.
   Merges of `auto-update` into `main` are done manually.
 
 ## Risks & gotchas
@@ -213,8 +214,8 @@ mails the summary.
   contiguous.
 - **`nixos-first-shipped` needs a current clone.** It resolves release
   revisions in `~/src/nixos/nixpkgs`; if the clone is stale it fails
-  loudly rather than reporting a later release. The auto-update wrapper
-  fetches the clone before invoking the agent, and the script is in the
+  loudly rather than reporting a later release. The clone is fetched
+  before each run of the agent, and the script is in the
   headless allowlist by its primary-checkout path.
 - **Two helpers do not print the whole identifier.**
   `scripts/pkgsrc-versions` prints `?` for `py-mercurial` (the name

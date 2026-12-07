@@ -1,6 +1,9 @@
 # Claude Code — local/personal settings only (shared settings.json is tracked)
 .claude/settings.local.json
 
+# The headless auto-update run's scratch files
+.scratch/
+
 # direnv cache
 .direnv/
 

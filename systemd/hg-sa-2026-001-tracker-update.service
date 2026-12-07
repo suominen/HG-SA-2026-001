@@ -1,41 +1,59 @@
 [Unit]
 Description=Update HG-SA-2026-001 tracker via Claude Code
+# The shared clones under ~/src that the run reads are fetched by
+# instances of refresh-clone@.service, from ~/src/pending-auto-updates,
+# before this unit runs: nothing below lets the run write a clone.
+# One Wants= and After= pair per clone the run reads: those
+# scripts/git-clones lists for git-read, and those the helpers
+# under scripts/ read.  An instance is named for the clone's path under
+# ~/src as systemd escapes it (`/` becomes `-`, a `-` in the path
+# becomes `\x2d`; `systemd-escape proxmox/pve-kernel` prints it).
+# Wants, so a failed refresh does not stop the run, which then reads
+# the clone as it is.
+#
+# nixpkgs: both tracker kinds read it.
+Wants=refresh-clone@nixos-nixpkgs.service
+After=refresh-clone@nixos-nixpkgs.service
+# The package clones: pkgsrc; the source trees
+# scripts/base-import-versions reads; the ports trees
+# scripts/freebsd-ports-versions and scripts/openbsd-ports-versions
+# read.  A commented pair is a clone this tracker does not read.
+Wants=refresh-clone@netbsd-pkgsrc.service
+After=refresh-clone@netbsd-pkgsrc.service
+#Wants=refresh-clone@netbsd-src.service
+#After=refresh-clone@netbsd-src.service
+#Wants=refresh-clone@freebsd-src.service
+#After=refresh-clone@freebsd-src.service
+Wants=refresh-clone@freebsd-ports.service
+After=refresh-clone@freebsd-ports.service
+Wants=refresh-clone@openbsd-ports.service
+After=refresh-clone@openbsd-ports.service
 
 [Service]
 Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-EnvironmentFile=-%h/.config/claude/headless-token.env
 ExecStart=%h/src/HG-SA-2026-001/scripts/auto-update
 StandardOutput=journal
 StandardError=journal
 
-# Confine the run to what it must write.  The agent is allowed to run
-# git log/show/diff, whose --output writes wherever
-# this user can write -- including the wrapper in the primary checkout
-# that ExecStart runs -- so the
-# in-wrapper guards are only enforceable with a kernel-level boundary
-# under them.  ProtectSystem=strict makes everything read-only, and
-# each ReadWritePaths below opens the narrowest subtree that still
-# lets the run work: the agent's worktree, and the .git directories
-# git fetch and git commit have to update.  Nothing needs to write a
-# hook or a git config, and both are executable code, so those are
-# handed back as ReadOnlyPaths -- a nested read-only path inside a
-# read-write one wins.  A `-` prefix means "skip if absent" so a
-# missing optional clone does not fail the whole unit.
+# This unit writes nothing.  The wrapper starts each stage of the run
+# (prepare, agent, commit) as a transient unit of its own with
+# systemd-run, and gives each the write access that stage needs; the
+# list is in the wrapper, with the reasons.  The agent's limits are
+# Claude Code permission rules, and one command they pass that writes
+# a file writes wherever this user can, so the wrapper's guards are
+# only enforceable with a kernel-level boundary under them: for the agent's stage that is the
+# tracker's pages and a scratch directory.  The stages' output comes
+# back through the wrapper into this unit's journal.
+#
+# What is set here is the same floor for the wrapper itself:
+# everything read-only, and the credential files out of sight.  The
+# headless token is not in this unit's environment; systemd reads it
+# into the agent's stage alone.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
-# Hide the credential files no run needs.  The agent's requests reach
-# only the origins in scripts/fetch-origins, but those still see
-# whatever a URL holds, and a few allowlisted readers (xq among them)
-# open any path they are given.  This is a denylist, so it narrows
-# that rather than closing it, and the headless token itself stays in
-# the environment claude runs with.  Its env file goes: systemd reads
-# EnvironmentFile before it sets up the namespace, and claude
-# authenticates from the environment, not from .credentials.json.
-# Not ~/.cfg: ~/.claude/settings.json links into it, and hiding it
-# silently drops the user-level settings and hooks.
 InaccessiblePaths=-%h/.ssh
 InaccessiblePaths=-%h/.aws
 InaccessiblePaths=-%h/.gnupg
@@ -45,51 +63,3 @@ InaccessiblePaths=-%h/.cvspass
 InaccessiblePaths=-%h/.config/gh
 InaccessiblePaths=-%h/.config/claude
 InaccessiblePaths=-%h/.claude/.credentials.json
-# Claude Code writes a per-session file here on every Bash call,
-# so a fully read-only home silently breaks its Bash tool -- the
-# run then reports success having verified nothing.  Grant this
-# one directory rather than all of ~/.claude, which holds the
-# user-level permission settings and plugins.
-ReadWritePaths=%h/.claude/session-env
-# ~/.claude/projects holds every project's session transcripts and
-# auto-memory, this tracker's interactive sessions included.  The run
-# gets a directory of its own in its place: it can neither read the
-# others' transcripts (xq opens any file it is given) nor write a
-# memory note for an interactive session to load.  systemd creates
-# the state directory (%S is ~/.local/state) before the run and
-# leaves it in place after, so the run's transcripts land in
-#   ~/.local/state/hg-sa-2026-001-tracker-update/<worktree path, dashed>/
-# (the wrapper runs claude without --no-session-persistence).
-# StateDirectory also leaves the directory writable at its own path.
-StateDirectory=hg-sa-2026-001-tracker-update
-StateDirectoryMode=0700
-BindPaths=%S/hg-sa-2026-001-tracker-update:%h/.claude/projects
-ReadWritePaths=%h/src/auto-update/HG-SA-2026-001
-ReadWritePaths=%h/src/HG-SA-2026-001/.git
-ReadOnlyPaths=%h/src/HG-SA-2026-001/.git/hooks
-ReadOnlyPaths=%h/src/HG-SA-2026-001/.git/config
-# info/attributes sets attributes for every path in the worktree
-# (eol, working-tree-encoding), and the start-of-run guard, which
-# compares cleaned content, does not see what they did to a file.
-ReadOnlyPaths=%h/src/HG-SA-2026-001/.git/info
-# The two files that say where the worktree's git metadata is: its
-# .git, which names the entry below, and the entry's commondir, which
-# names the shared .git.  Rewritten, either sends the run's own git
-# commands to a config of its choosing, the read-only one above
-# notwithstanding, and that config names commands to run.  Nothing in
-# a run writes them.  No `-`: without them there is no worktree, and
-# the unit should fail.
-ReadOnlyPaths=%h/src/auto-update/HG-SA-2026-001/.git
-ReadOnlyPaths=%h/src/HG-SA-2026-001/.git/worktrees/HG-SA-2026-001/commondir
-ReadWritePaths=-%h/src/nixos/nixpkgs/.git
-ReadOnlyPaths=-%h/src/nixos/nixpkgs/.git/hooks
-ReadOnlyPaths=-%h/src/nixos/nixpkgs/.git/config
-ReadWritePaths=-%h/src/netbsd/pkgsrc/.git
-ReadOnlyPaths=-%h/src/netbsd/pkgsrc/.git/hooks
-ReadOnlyPaths=-%h/src/netbsd/pkgsrc/.git/config
-ReadWritePaths=-%h/src/freebsd/ports/.git
-ReadOnlyPaths=-%h/src/freebsd/ports/.git/hooks
-ReadOnlyPaths=-%h/src/freebsd/ports/.git/config
-ReadWritePaths=-%h/src/openbsd/ports/.git
-ReadOnlyPaths=-%h/src/openbsd/ports/.git/hooks
-ReadOnlyPaths=-%h/src/openbsd/ports/.git/config

@@ -1,10 +1,10 @@
 You are running headless from the pending-auto-updates sweep to refresh
-the HG-SA-2026-001 patch tracker. The wrapper has already fetched
-origin and checked out the auto-update branch with origin/main merged
-forward, and has also refreshed the local clones ~/src/nixos/nixpkgs,
-~/src/netbsd/pkgsrc, ~/src/freebsd/ports and ~/src/openbsd/ports,
-skipping any that another tracker fetched within the last two hours —
-inspect them via their refs without re-fetching.
+the HG-SA-2026-001 patch tracker. The wrapper has already fetched origin
+and checked out the auto-update branch with origin/main merged forward.
+The local clones ~/src/nixos/nixpkgs, ~/src/netbsd/pkgsrc,
+~/src/freebsd/ports and ~/src/openbsd/ports were fetched before this
+run, unless already fetched within the last two hours — inspect them via
+their refs without re-fetching (you cannot write them).
 
 The tracker follows the four Mercurial vulnerabilities fixed by
 Mercurial 7.2.6, published 2026-12-03. They have Mercurial advisory
@@ -54,6 +54,17 @@ Helpers: run every script this prompt names by exactly the path given
 (@HELPERS@/<helper>, in the primary checkout). The copies under the
 worktree's own scripts/ are not allowlisted, so calling one is refused.
 
+Git: plain `git` is refused. Run every git command as
+`@HELPERS@/git-read [-C <clone>] <subcommand> …`: without -C it reads
+this worktree (`@HELPERS@/git-read status`, `@HELPERS@/git-read diff`),
+with -C one of the clones listed in scripts/git-clones. It runs only
+subcommands that read (log, show, diff, status, describe, grep,
+for-each-ref, merge-base, rev-parse, ls-tree, cat-file, and branch and
+tag for listing), each with a fixed set of options; give a long
+option's value with `=` (`--format='%h %s'`, `--grep=<text>`). A
+refusal names the argument it would not pass: drop that argument
+rather than trying another tool.
+
 Fetching: curl is not allowlisted. Make every web request with
 `@HELPERS@/fetch <url>` (body to stdout; `-I` for the response headers,
 the only option it takes). It follows redirects itself and refuses any
@@ -63,32 +74,33 @@ another tool or spelling; note the source as unreachable in the commit
 message instead.
 
 Working-tree hygiene: stream a fetch through a pipe — `@HELPERS@/fetch
-<url> | grep …` — when one pass over the data is enough. If you genuinely
-need a scratch file, write it with `… | @HELPERS@/scratch <name>`, which
-saves standard input as `.scratch-<name>` in the worktree (e.g.
-`.scratch-advisories.json`; <name> starts with a letter or digit, then letters,
-digits, `.`, `_`, `-`); work on it there and `rm` it before you commit —
-never `git add` a scratch file. A shell redirection into a file
-(`> .scratch-…`) is refused by Claude Code even inside the worktree, and
-tee is not allowlisted; retrying either in another spelling is wasted
-effort (`/dev/null` is the one redirection target that passes).
-Decompress before saving (`… | xz -dc | @HELPERS@/scratch x` — xz
--dc is allowlisted only as a bare stdin filter, never with a file
-argument) and read it back with an allowlisted reader (`grep … .scratch-x.txt`, `jq …
-.scratch-x.json`).
-Don't use /tmp: Bash file reads are confined to the worktree, so a file
-there can be written but not read back. The wrapper's `git clean -fd`
-sweeps forgotten scratch on the next run, but the only thing you should
-leave behind is the edited tracker (and its commit).
+<url> | grep …` — when one pass over the data is enough. If you
+genuinely need a scratch file, write it with `… | @HELPERS@/scratch
+<name>`, which saves standard input as `.scratch/<name>` in the worktree
+(e.g. `.scratch/advisories.json`; <name> starts with a letter or digit,
+then letters, digits, `.`, `_`, `-`); work on it there. Nothing in
+`.scratch/` is ever committed, and the next run empties it. A shell
+redirection into a file (`> .scratch/…`) is refused by Claude Code even
+inside the worktree, and tee is not allowlisted; retrying either in
+another spelling is wasted effort (`/dev/null` is the one redirection
+target that passes). Decompress before saving (`… | xz -dc |
+@HELPERS@/scratch x` — xz -dc is allowlisted only as a bare stdin
+filter, never with a file argument) and read it back with an allowlisted
+reader (`grep … .scratch/x.txt`, `jq … .scratch/x.json`). Don't use
+/tmp: Bash file reads are confined to the worktree, so a file there can
+be written but not read back. In this run you can write only the pages
+under site/content/ and the files in `.scratch/`; the rest of the
+worktree and all of git's metadata are read-only, and there is no git
+command that writes: `git add` and `git commit` are refused. The wrapper
+commits what you leave edited (step 5).
 
 Allowlisted tools: Edit, WebFetch (the scripts/fetch-origins hosts
-only), and in Bash date, rm, grep, sort, jq, xz -dc (a bare stdin
-filter only), @HELPERS@/fetch, @HELPERS@/scratch, the @HELPERS@/
-helpers named below, plain `git add/commit/diff/log/show/status/
-ls-tree/cat-file/merge-base`, and the `git -C ~/src/<clone> …` read
-commands used below. curl, tee, python3, awk, sed and cat are NOT
-allowlisted — if one is refused, don't retry it in another spelling;
-every recipe below works without them.
+only), and in Bash date, rm, grep, sort, jq, xz -dc (a bare stdin filter
+only), @HELPERS@/fetch, @HELPERS@/scratch, the @HELPERS@/ helpers named
+below, and `@HELPERS@/git-read` for every git command (plain `git` is
+refused). curl, tee, python3, awk, sed and cat are NOT allowlisted — if
+one is refused, don't retry it in another spelling; every recipe below
+works without them.
 
 1. Read CLAUDE.md to learn the project conventions (the
    every-applicable-advisory verdict, the live/sticky column rules,
@@ -174,7 +186,7 @@ every recipe below works without them.
 
       Record the version it prints (what `pkg info` shows, with `_N`
       and `,N`) verbatim as Current version; never record `?` — read
-      the Makefile with `git -C ~/src/freebsd/ports show
+      the Makefile with `@HELPERS@/git-read -C ~/src/freebsd/ports show
       <branch>:devel/mercurial/Makefile` instead. 7.2.6 or later fixes
       the row. A PORTREVISION bump alone is not a fix. An id in the
       last column means a file in the port names it — read it and
@@ -182,14 +194,14 @@ every recipe below works without them.
       from the commit on that branch, chosen by content (on 2026Q4 it
       is the merge from head, with its own date):
 
-        git -C ~/src/freebsd/ports log --format='%h %cd %s' --date=short -G '^(PORT|DIST)VERSION=' origin/2026Q4 -- devel/mercurial/Makefile
+        @HELPERS@/git-read -C ~/src/freebsd/ports log --format='%h %cd %s' --date=short -G '^(PORT|DIST)VERSION=' origin/2026Q4 -- devel/mercurial/Makefile
 
       Also count the VuXML entries naming a tracked advisory; the
       ### FreeBSD ports prose says whether `pkg audit` flags the
       package, so update that sentence when the count changes from or
       to 0:
 
-        git -C ~/src/freebsd/ports show origin/main:security/vuxml/vuln/2026.xml | grep -c -E 'HG-SA-2026-00[1-4]'
+        @HELPERS@/git-read -C ~/src/freebsd/ports show origin/main:security/vuxml/vuln/2026.xml | grep -c -E 'HG-SA-2026-00[1-4]'
 
    d. NixOS channels and nixpkgs branches — one command reads the
       channels, one more the ungated branches:
@@ -207,7 +219,7 @@ every recipe below works without them.
       (the 26.05 names are on 7.1, which only patches or a move to
       7.2.6 can fix):
 
-        git -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix
+        @HELPERS@/git-read -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix
 
       A channel whose revision the clone lacks yet prints an
       `unresolved` row, and the script exits 3; the other channels'
@@ -260,7 +272,7 @@ every recipe below works without them.
       7.2.6 or later, or the commit adding the patches), not by
       recency:
 
-        git -C ~/src/nixos/nixpkgs log --format='%H %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial/
+        @HELPERS@/git-read -C ~/src/nixos/nixpkgs log --format='%H %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial/
 
       Then ask which published channel release first carried it:
 
@@ -276,7 +288,7 @@ every recipe below works without them.
       branch's first-parent history lists the merge that brought it in
       (or the commit itself, if pushed directly):
 
-        git -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial/
+        @HELPERS@/git-read -C ~/src/nixos/nixpkgs log --first-parent --format='%h %cd %s' --date=short origin/master -- pkgs/by-name/me/mercurial/
 
       A fix still on a staging branch has not landed and dates
       nothing: the rows downstream of it in the same chain are
@@ -287,7 +299,7 @@ every recipe below works without them.
       release name itself. The name ends in the release's revision;
       read the version there:
 
-        git -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix
+        @HELPERS@/git-read -C ~/src/nixos/nixpkgs show <rev>:pkgs/by-name/me/mercurial/package.nix
 
       Record the release name nixos-first-shipped prints in the
       verification log only; never record channel git-revisions
@@ -301,7 +313,7 @@ every recipe below works without them.
       the port's REVISION, so if the Makefile sets REVISION-main, add
       it as `pN` (`7.2.6p0`):
 
-        git -C ~/src/openbsd/ports show origin/master:devel/mercurial/Makefile
+        @HELPERS@/git-read -C ~/src/openbsd/ports show origin/master:devel/mercurial/Makefile
 
       The 8.0 -stable row has two sources. The package index shows
       what a host can install; a rebuilt package appears there with
@@ -336,9 +348,9 @@ every recipe below works without them.
       plus `nb<PKGREVISION>` when the Makefile sets one, from these
       three files on each branch:
 
-        git -C ~/src/netbsd/pkgsrc show origin/trunk:devel/py-mercurial/version.mk
-        git -C ~/src/netbsd/pkgsrc show origin/trunk:devel/py-mercurial/Makefile
-        git -C ~/src/netbsd/pkgsrc show origin/trunk:lang/python/pyversion.mk
+        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc show origin/trunk:devel/py-mercurial/version.mk
+        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc show origin/trunk:devel/py-mercurial/Makefile
+        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc show origin/trunk:lang/python/pyversion.mk
 
       (<NNN> is PYTHON_VERSION_DEFAULT; repeat with
       origin/pkgsrc-2026Q3.) Never record `?` as a version. VERSION at
@@ -347,12 +359,12 @@ every recipe below works without them.
       it covers. Derive a flip's Fixed since from the fixing commit,
       chosen by content (the oldest VERSION change reaching 7.2.6):
 
-        git -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G '^VERSION=' origin/pkgsrc-2026Q3 -- devel/py-mercurial/version.mk
+        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G '^VERSION=' origin/pkgsrc-2026Q3 -- devel/py-mercurial/version.mk
 
       A backport patch leaves VERSION alone; date it by the patch
       naming the advisory instead:
 
-        git -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G 'HG-SA-2026-<nnn>' origin/pkgsrc-2026Q3 -- devel/py-mercurial/patches/
+        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G 'HG-SA-2026-<nnn>' origin/pkgsrc-2026Q3 -- devel/py-mercurial/patches/
 
       First fixed is the full identifier including nbN.
 
@@ -367,7 +379,7 @@ every recipe below works without them.
    If nothing changed, leave the file alone — don't bump `lastmod` on
    a no-op run.
 
-4. Check the page's shape on every run, before committing, from the
+4. Check the page's shape on every run, before you finish, from the
    worktree (your cwd) — also when you changed nothing, since an
    earlier run's unmerged commit may have left the page failing:
 
@@ -396,38 +408,30 @@ every recipe below works without them.
    start with `site/content/_index.md:` (the check itself could not
    run).
 
-   A shape fix is a change to commit like any other, though on a run
-   that changed nothing else it does not bump `lastmod`. If lines
-   remain, commit anyway and put `CHECK-SHAPE FAILS:` followed by
-   them at the top of the commit message body; with nothing to
-   commit, report them in your final message instead. The wrapper
-   runs the same check after you exit and fails the run while the
-   page does not pass.
+   A shape fix is a change like any other, though on a run that changed
+   nothing else it does not bump `lastmod`. If lines remain, leave your
+   changes in place and put `CHECK-SHAPE FAILS:` followed by them at the
+   top of the commit message body; if you changed nothing, report them
+   in your final message instead. The wrapper runs the same check after
+   you exit and fails the run while the page does not pass.
 
-5. If you made changes, commit them on the current branch (which is
-   `auto-update` — the wrapper has already switched to it and merged
-   origin/main forward). The permission allowlist matches command
-   prefixes, so phrase the git calls exactly as plain `git add <file>`
-   and `git commit -a -F -` with the message in a quoted heredoc:
+5. If you made changes, write the commit message, and stop there: the
+   wrapper commits everything you changed under site/content/ onto
+   `auto-update` after you exit, with your message. Create the file
+   `.scratch/commit-message` with the Write tool (the one file it may
+   create): a subject line, a blank line, then the body.
 
-     git commit -a -F - <<'EOF'
      Subject line
 
      Body.
-     EOF
 
-   Run them from the worktree (your cwd, where the wrapper started
-   you). These forms are NOT allowlisted and will be denied: `git -C
-   <path> add/commit` (prefix is `git -C`, not `git commit`), compound
-   commands (`cd … && git commit`), and writing the message to a temp
-   file first (`mktemp` and `cat` are not allowlisted). If a git call
-   comes back "requires approval", re-phrase it into the plain-prefix
-   form above — nothing can approve a prompt in a headless run, so a
-   denied commit otherwise strands the run's work uncommitted. Do NOT
-   create a new branch, do NOT switch branches, do NOT push, and do NOT
-   open a PR. The user merges auto-update into main manually. If
-   nothing changed, exit without committing.
+   You cannot commit yourself, and need not: `git add`, `git commit`,
+   switching or creating branches, pushing and opening a PR are all
+   refused. `@HELPERS@/git-read status` and `@HELPERS@/git-read diff`
+   work, to check what you are leaving. The user merges auto-update
+   into main manually. If nothing changed, write no message; nothing
+   is committed.
 
 If you hit unexpected errors or substantive changes you can't
-confidently encode, commit your best attempt and note open questions in
-the commit message.
+confidently encode, leave your best attempt in the page and note open
+questions in the commit message.

@@ -1,6 +1,6 @@
 """Tests for scripts/scratch, the agent's only way to write a file.
 
-scratch copies standard input to `.scratch-<name>` in the current
+scratch copies standard input to `.scratch/<name>` in the current
 directory, which must be a git checkout's top (the worktree the agent
 runs in), and refuses any name that could reach another file: one
 holding a slash or anything outside a plain filename alphabet, or
@@ -66,28 +66,29 @@ class ScratchTest(unittest.TestCase):
         res = self.run_scratch("advisories.json", data=b'{"a": 1}\n')
         self.assertEqual(res.returncode, 0, res)
         self.assertEqual(res.stdout, b"")
-        self.assertEqual(self.read(".scratch-advisories.json"),
+        self.assertEqual(self.read(".scratch/advisories.json"),
                          b'{"a": 1}\n')
 
     def test_binary_and_empty_input(self):
         data = bytes(range(256)) * 16
         self.assertEqual(self.run_scratch("x.gz", data=data).returncode, 0)
-        self.assertEqual(self.read(".scratch-x.gz"), data)
+        self.assertEqual(self.read(".scratch/x.gz"), data)
         self.assertEqual(self.run_scratch("empty", data=b"").returncode, 0)
-        self.assertEqual(self.read(".scratch-empty"), b"")
+        self.assertEqual(self.read(".scratch/empty"), b"")
 
     def test_overwrites_own_scratch_file(self):
         res = self.run_scratch("x", data=b"first, longer content\n")
         self.assertEqual(res.returncode, 0, res)
         res = self.run_scratch("x", data=b"second\n")
         self.assertEqual(res.returncode, 0, res)
-        self.assertEqual(self.read(".scratch-x"), b"second\n")
+        self.assertEqual(self.read(".scratch/x"), b"second\n")
 
     def test_hard_link_target_replaced_not_written_through(self):
-        os.link(self.outside, os.path.join(self.work, ".scratch-x"))
+        os.mkdir(os.path.join(self.work, ".scratch"))
+        os.link(self.outside, os.path.join(self.work, ".scratch/x"))
         res = self.run_scratch("x", data=b"new\n")
         self.assertEqual(res.returncode, 0, res)
-        self.assertEqual(self.read(".scratch-x"), b"new\n")
+        self.assertEqual(self.read(".scratch/x"), b"new\n")
         with open(self.outside) as f:
             self.assertEqual(f.read(), "untouched\n")
 
@@ -97,7 +98,7 @@ class ScratchTest(unittest.TestCase):
             f.write("gitdir: /elsewhere\n")
         res = self.run_scratch("x")
         self.assertEqual(res.returncode, 0, res)
-        self.assertEqual(self.read(".scratch-x"), b"payload\n")
+        self.assertEqual(self.read(".scratch/x"), b"payload\n")
 
     def test_names_that_leave_the_prefix_refused(self):
         for name in ("", "a/b", "../outside", "/abs", "x y", "a\nb",
@@ -108,7 +109,7 @@ class ScratchTest(unittest.TestCase):
     def test_inner_dots_dashes_underscores_allowed(self):
         res = self.run_scratch("a-b_c.d..e")
         self.assertEqual(res.returncode, 0, res)
-        self.assertEqual(self.read(".scratch-a-b_c.d..e"), b"payload\n")
+        self.assertEqual(self.read(".scratch/a-b_c.d..e"), b"payload\n")
 
     def test_cannot_reach_claude_settings(self):
         self.assert_refused(".claude/settings.json")
@@ -127,15 +128,35 @@ class ScratchTest(unittest.TestCase):
         self.assert_refused("x", cwd=self.tmp)
 
     def test_refuses_symlinked_target(self):
-        os.symlink(self.outside, os.path.join(self.work, ".scratch-x"))
+        os.mkdir(os.path.join(self.work, ".scratch"))
+        os.symlink(self.outside, os.path.join(self.work, ".scratch/x"))
         self.assert_refused("x")
+
+    def test_refuses_symlinked_directory(self):
+        # .scratch as a link would lead every write somewhere else.
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.mkdir(elsewhere)
+        os.symlink(elsewhere, os.path.join(self.work, ".scratch"))
+        self.assert_refused("x")
+        self.assertEqual(os.listdir(elsewhere), [])
+
+    def test_keeps_what_else_is_in_the_directory(self):
+        res = self.run_scratch("a", data=b"one\n")
+        self.assertEqual(res.returncode, 0, res)
+        res = self.run_scratch("b", data=b"two\n")
+        self.assertEqual(res.returncode, 0, res)
+        self.assertEqual(self.read(".scratch/a"), b"one\n")
+        self.assertEqual(
+            sorted(os.listdir(os.path.join(self.work, ".scratch"))),
+            ["a", "b"])
 
     def test_refuses_dangling_symlinked_target(self):
         # A link to a file that does not exist yet: a guard testing
         # -e or -f would miss it, and the write would create the
         # settings file the link names.
         target = os.path.join(self.work, ".claude", "settings.json")
-        os.symlink(target, os.path.join(self.work, ".scratch-x"))
+        os.mkdir(os.path.join(self.work, ".scratch"))
+        os.symlink(target, os.path.join(self.work, ".scratch/x"))
         self.assert_refused("x")
         self.assertFalse(os.path.exists(target))
 

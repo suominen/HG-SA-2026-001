@@ -1,0 +1,19 @@
+# Clones the headless auto-update agent may read with
+# `scripts/git-read -C <clone>`: git-read refuses any other directory.
+# One path per line, matched exactly; `~/` is the home directory.
+# Lines starting with `#` are comments.
+#
+# Keep this to the clones the CLAUDE.md recipes read, and give each
+# a `refresh-clone@` pair in the systemd unit, so that it is fetched
+# before a run. A repository's own configuration can make git run a
+# program, so list only clones made from a known upstream.
+
+# nixpkgs: both tracker kinds read it.
+~/src/nixos/nixpkgs
+
+# The package clones; a commented one no recipe of this tracker reads.
+~/src/netbsd/pkgsrc
+#~/src/netbsd/src
+#~/src/freebsd/src
+~/src/freebsd/ports
+~/src/openbsd/ports

@@ -102,7 +102,7 @@ in the last 24 hours draws a warning, since every row may then be
 stale.
 
 The clone is read through its origin/... refs and is never fetched
-here; refresh it yourself, or let the auto-update wrapper do it.
+here; refresh it yourself; a scheduled run has it fetched first.
 
 Options:
 -b	Branches to read (default: ${BRANCHES})
@@ -384,7 +384,7 @@ die "Cannot read ${IDS}"
 ports_git rev-parse --git-dir > /dev/null 2>&1 ||
 die "Not a git clone: ${PORTS_REPO}"
 
-# The wrapper fetches the clone before each scheduled run; a stale one
+# The clone is fetched before each scheduled run; a stale one
 # reports old versions as current.
 gitdir="$(ports_git rev-parse --absolute-git-dir)"
 if [ -z "$(find "${gitdir}/FETCH_HEAD" -mmin -1440 2> /dev/null)" ]

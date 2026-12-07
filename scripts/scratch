@@ -1,8 +1,9 @@
 #!/bin/sh
 # @(#)$KimmoSuominen$
 #
-# Copy standard input to a .scratch- file in the checkout the
-# headless auto-update agent runs in: its only way to write a file.
+# Copy standard input to a file in the .scratch directory of the
+# checkout the headless auto-update agent runs in: its only way to
+# write a file.
 #
 # 20261021  Kimmo Suominen
 #
@@ -25,12 +26,12 @@ usage()
     cat <<EOF
 Usage:	${PROG} [-h] name
 
-Copy standard input to .scratch-<name> in the current directory,
+Copy standard input to .scratch/<name> in the current directory,
 which must be the top of a git checkout. name starts with a letter
 or digit and holds only letters, digits, dots, underscores, and
-dashes, so the file cannot land anywhere but beside .git under the
-.scratch- prefix -- never over the checkout's .claude settings, its
-scripts, or a file outside it, as an allowlisted tee could.
+dashes, so the file cannot land anywhere but in .scratch -- never
+over the checkout's .claude settings, its scripts, or a file outside
+it, as an allowlisted tee could. The directory is made if missing.
 
 Options:
 -h	Show this help
@@ -71,7 +72,14 @@ then
     die 'Not at the top of a git checkout'
 fi
 
-file=".scratch-${name}"
+# A link in place of the directory would lead the write elsewhere.
+if [ -h .scratch ]
+then
+    die 'Refusing to write through a symlink: .scratch'
+fi
+mkdir -p .scratch
+
+file=".scratch/${name}"
 if [ -h "${file}" ]
 then
     die "Refusing to write through a symlink: ${file}"
