@@ -324,8 +324,8 @@ line break to `hg clone` or `hg share`:
 hg:allowed = no
 ```
 
-A configuration change does not change a row's status above: only a
-Mercurial build with the fixes does.
+A configuration change only limits exposure; the remedy is a
+Mercurial build with the fixes.
 
 ## Verification log
 
