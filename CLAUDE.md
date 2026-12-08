@@ -1284,7 +1284,9 @@ to every path in the worktree.  The shared clones are read-only
 throughout; units of their own fetch them first
 (the `refresh-clone@.service` instances this tracker's unit names).
 The headless token's env file is not in any stage's home; the token
-itself is in the agent stage's environment only.  The service unit
+itself is in the environment of the agent stage's `claude` process
+only, which runs each Bash command under `bubblewrap` without it and
+out of sight of that process.  The service unit
 that the sweep starts writes nothing: it runs the wrapper, and the
 stages' output comes back into its journal.  It still sees the home
 directory, read-only and with `InaccessiblePaths` over the credential

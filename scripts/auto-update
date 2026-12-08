@@ -772,6 +772,13 @@ EOF
   # run would otherwise load the notes interactive sessions on the
   # primary checkout keep, and could leave notes of its own for them
   # (or for its next run) to load as instructions.
+  #
+  # Each Bash command runs under bubblewrap, in a PID namespace of its
+  # own and without Claude Code's credentials in its environment: the
+  # headless token is in the claude process alone, and no command can
+  # see that process in /proc. claude refuses to start when the host
+  # has no bwrap.
+  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 \
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 claude -p \
     --model claude-sonnet-5 \
     --permission-mode default \
@@ -1251,7 +1258,8 @@ fi
 #     ~/.local/state/hg-sa-2026-001-tracker-update/<worktree, dashed>/
 # - The headless token is in the environment claude runs with, and in
 #   no other stage's. systemd reads the file before it sets up the
-#   namespace that hides it.
+#   namespace that hides it. claude keeps it from the commands it
+#   runs (see stage_agent).
 run_stage agent \
   -p "EnvironmentFile=-${HOME}/.config/claude/headless-token.env" \
   -p "BindReadOnlyPaths=${WORKTREE}" \
