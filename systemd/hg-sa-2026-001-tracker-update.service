@@ -46,10 +46,13 @@ StandardError=journal
 # tracker's pages and a scratch directory.  The stages' output comes
 # back through the wrapper into this unit's journal.
 #
-# What is set here is the same floor for the wrapper itself:
-# everything read-only, and the credential files out of sight.  The
-# headless token is not in this unit's environment; systemd reads it
-# into the agent's stage alone.
+# What is set here is a floor for the wrapper itself: everything
+# read-only, and the credential files out of sight.  A stage sees
+# less: in place of the home directory an empty one, with the tracker
+# and what else that stage reads bound into it.  The wrapper works
+# those lists out from the real home directory, which is why this
+# unit still sees it.  The headless token is not in this unit's
+# environment; systemd reads it into the agent's stage alone.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only

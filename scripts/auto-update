@@ -894,17 +894,34 @@ UNIT='hg-sa-2026-001-tracker-update'
 
 # Start one stage as a transient unit and wait for it; its output
 # comes through here, into this unit's journal. Arguments: the stage,
-# then its own properties. Every stage gets the floor the tracker's
-# unit has: the system and the home directory read-only, a /tmp of
-# its own, and the credential files no stage needs out of sight.
+# then its own properties. Every stage gets the same floor: the
+# system read-only, a /tmp of its own, and in place of the home
+# directory an empty read-only one that holds what is bound into it
+# and nothing else.
 #
 # The agent's requests reach only the origins in scripts/fetch-origins,
 # but those still see whatever a URL holds, and what keeps the file
 # arguments of the allowlisted readers (grep, jq, tail) in the
-# worktree is Claude Code's own check, not the kernel. The list is a
-# denylist, so it narrows that rather than closing it. Not ~/.cfg:
-# ~/.claude/settings.json links into it, and hiding it silently drops
-# the user-level settings and hooks.
+# worktree is Claude Code's own check, not the kernel. So the home
+# directory is an allowlist: a file that is not in the stage's
+# namespace is not read whatever passes that check. ProtectHome=tmpfs
+# empties /home, /root and /run/user, where the user's bus and agent
+# sockets are (the tracker's unit keeps those: systemd-run below
+# needs the bus). It covers no home directory elsewhere, so
+# TemporaryFileSystem empties this one by name.
+#
+# Every stage is shown the tracker (git's metadata is in it) and the
+# user's git configuration, which names who commits. The worktree is
+# on each stage's own line, bound writable for prepare alone: a
+# ReadWritePaths on the very path a read-only bind names leaves it
+# read-only (seen on systemd 257), while one on a path below it
+# works. The source of a bind may be a link, as ~/.gitconfig often
+# is: systemd binds what it leads to, at the path named here.
+#
+# The credential paths the stages used to have hidden stay on the
+# list. None exists in the emptied home, and InaccessiblePaths
+# outranks a bind (seen on systemd 257), so no line of
+# scripts/git-clones and no link under ~/.claude can bring one back.
 running=
 
 run_stage()
@@ -919,8 +936,14 @@ run_stage()
     --unit="${UNIT}-stage" --setenv=PATH \
     -p NoNewPrivileges=yes \
     -p ProtectSystem=strict \
-    -p ProtectHome=read-only \
+    -p ProtectHome=tmpfs \
     -p PrivateTmp=yes \
+    -p "TemporaryFileSystem=${HOME}:ro" \
+    -p "BindReadOnlyPaths=${CODE}" \
+    -p "BindReadOnlyPaths=-${HOME}/.gitconfig" \
+    -p "BindReadOnlyPaths=-${HOME}/.config/git/config" \
+    -p "BindReadOnlyPaths=-${HOME}/.config/git/ignore" \
+    -p "BindReadOnlyPaths=-${HOME}/.config/git/attributes" \
     -p "InaccessiblePaths=-${HOME}/.ssh" \
     -p "InaccessiblePaths=-${HOME}/.aws" \
     -p "InaccessiblePaths=-${HOME}/.gnupg" \
@@ -945,6 +968,184 @@ stop_stage()
   then
     systemctl --user stop "${UNIT}-stage.service" 2> /dev/null || :
   fi
+}
+
+# Whether systemd can be given a path as it is. It splits a list of
+# paths at white space and a bind at its colon, and reads quotes and
+# backslashes as its own: a path holding one would name something
+# else.
+bindable()
+{
+  case "${1}" in
+  *[[:space:]]*|*:*|*\\*|*\"*|*\'*)
+    return 1
+    ;;
+  esac
+  return 0
+}
+
+# Whether a path is the home directory, the tracker or the worktree,
+# or a directory above one of them: bound into a stage, it would
+# bring back what the stage's home leaves out. Compared as written
+# and as resolved: the tracker's and the worktree's paths are
+# resolved ones. Prints the one it holds.
+holds()
+{
+  local real held
+
+  real="$(realpath -m -- "${1}")" || real="${1}"
+  for held in "${HOME}" "$(realpath -m -- "${HOME}")" \
+              "${CODE}" "${WORKTREE}"
+  do
+    case "${held}/" in
+    "${1}/"*|"${real}/"*)
+      printf '%s\n' "${held}"
+      return 0
+      ;;
+    esac
+  done
+  return 1
+}
+
+# Print the two arguments that show a stage one path, read-only, and
+# only if it exists. A path systemd cannot be given is reported and
+# left out.
+show()
+{
+  if bindable "${1}"
+  then
+    printf '%s\n' -p "BindReadOnlyPaths=-${1}"
+  else
+    echo "${PROG}: cannot show a stage ${1}: white space, a colon," \
+         "a quote or a backslash in the path" 1>&2
+  fi
+}
+
+# What the agent's stage is shown of the home directory besides the
+# floor, as systemd-run arguments, one per line:
+#
+# - The clones scripts/git-clones lists, read as git-read reads it.
+#   A clone a helper reads without git-read has to be listed too, or
+#   the helper finds nothing there. A line systemd cannot be given
+#   stops the run, and so does one that would bring back the home
+#   directory or all of what holds the tracker or the worktree.
+# - claude itself, where it is installed under the home directory:
+#   the one file the installer's link in ~/.local/bin leads to. An
+#   installation that is a tree of files there needs the tree named
+#   here.
+# - Of ~/.claude, what configures Claude Code: settings.json, the
+#   Markdown at its top (CLAUDE.md and what that imports from beside
+#   it), and the hooks, skills, plugins, agents, commands and rules
+#   directories, each whole (plugins with its caches and data). Not
+#   the credentials file, the
+#   prompt history, other sessions' files, or ~/.claude.json: without
+#   that last one Claude Code takes the worktree for untrusted and
+#   says on every run that it ignores the allow rules of its
+#   .claude/settings.json, which the run never relied on (the rules
+#   are passed in), and it runs on its default feature flags.
+# - What a link in those directories leads to, bound where it finally
+#   leads: a dotfiles checkout keeps hooks and skills as links out of
+#   ~/.claude. Not followed in plugins, which are whole trees that
+#   link within themselves. A link that leads to the home directory
+#   or above the tracker is left out. Two cases stay broken: a link that gets
+#   there through another link outside these directories, and a
+#   relative link inside a directory that is itself a link (it
+#   resolves from ~/.claude in the stage).
+agent_shown()
+{
+  local line found held
+
+  if [ -r "${CODE}/scripts/git-clones" ]
+  then
+    while read -r line || [ -n "${line}" ]
+    do
+      case "${line}" in
+      '~/'*)
+        line="${HOME}/${line#??}"
+        ;;
+      esac
+      line="${line%/}"
+      case "${line}" in
+      /*)
+        ;;
+      *)
+        continue
+        ;;
+      esac
+      if ! bindable "${line}"
+      then
+        echo "${PROG}: scripts/git-clones names a clone the agent" \
+             "cannot be shown (white space, a colon, a quote or a" \
+             "backslash in the path): ${line}" 1>&2
+        return 1
+      fi
+      # systemd refuses a path with a `.` or `..` component, and
+      # only when the agent's stage starts.
+      case "${line}/" in
+      */./*|*/../*)
+        echo "${PROG}: scripts/git-clones names a clone by a path" \
+             "with a . or .. component: ${line}" 1>&2
+        return 1
+        ;;
+      esac
+      if found="$(holds "${line}")"
+      then
+        echo "${PROG}: scripts/git-clones names ${line}, which" \
+             "holds ${found}: not a clone to show the agent" 1>&2
+        return 1
+      fi
+      show "${line}"
+    done < "${CODE}/scripts/git-clones"
+  fi
+
+  found="$(command -v claude 2> /dev/null)" || found=
+  case "${found}" in
+  "${HOME}/"*)
+    show "${found}"
+    ;;
+  esac
+
+  for found in settings.json hooks skills plugins agents commands rules
+  do
+    show "${HOME}/.claude/${found}"
+  done
+
+  {
+    find -H "${HOME}/.claude" -maxdepth 1 -name '*.md' 2> /dev/null || :
+    # One path a line from here on, so a link with a newline in its
+    # path is passed over. A link to the home directory, or to a
+    # directory above the tracker or the worktree, is reported and
+    # left out, as a clone is refused above.
+    for found in hooks skills agents commands rules
+    do
+      find -H "${HOME}/.claude/${found}" -type l ! -path '*
+*' 2> /dev/null || :
+    done |
+    while read -r found
+    do
+      # Nor is a target with a newline in it a second path.
+      held="$(realpath -m -- "${found}")" || continue
+      case "${held}" in
+      *'
+'*)
+        ;;
+      *)
+        printf '%s\n' "${held}"
+        ;;
+      esac
+    done
+  } |
+  sort -u |
+  while read -r found
+  do
+    if held="$(holds "${found}")"
+    then
+      echo "${PROG}: a link under ${HOME}/.claude leads to ${found}," \
+           "which holds ${held}: not shown to the agent" 1>&2
+    else
+      show "${found}"
+    fi
+  done
 }
 
 # The git metadata a stage that runs git may write, as systemd-run
@@ -994,6 +1195,23 @@ echo "HG-SA-2026-001 tracker auto-update starting ($(date -u +%FT%TZ))"
 trap stop_stage EXIT
 trap 'exit 1' INT TERM HUP
 
+# Worked out before any stage runs, so that a clone list the agent
+# cannot be shown stops the run with nothing done; and before IFS
+# changes below, which the reading of that list depends on.
+STATE="${XDG_STATE_HOME:-${HOME}/.local/state}/${UNIT}"
+
+for path in "${HOME}" "${CODE}" "${WORKTREE}" "${STATE}"
+do
+  if ! bindable "${path}"
+  then
+    echo "${PROG}: unsupported characters in ${path}: systemd" \
+         "cannot be given a path with white space, a colon, a quote" \
+         "or a backslash in it" 1>&2
+    exit 1
+  fi
+done
+AGENT_SHOWN="$(agent_shown)"
+
 # Each line git_writable prints is one argument, whatever the path
 # holds: split on newlines alone, no globbing.
 IFS='
@@ -1005,12 +1223,12 @@ set -f
 if [ -n "${ENTRY}" ]
 then
   run_stage prepare \
-    -p "ReadWritePaths=${WORKTREE}" \
+    -p "BindPaths=${WORKTREE}" \
     -p "ReadOnlyPaths=${WORKTREE}/.git" \
     $(git_writable)
 else
   run_stage prepare \
-    -p "ReadWritePaths=${WORKTREE}" \
+    -p "BindPaths=${WORKTREE}" \
     $(git_writable)
 fi
 
@@ -1020,8 +1238,9 @@ fi
 # - Claude Code writes a per-session file in ~/.claude/session-env on
 #   every Bash call, so a fully read-only home silently breaks its
 #   Bash tool: the run then reports success having verified nothing.
-#   That one directory is granted, not all of ~/.claude, which holds
-#   the user-level permission settings and plugins.
+#   The stage gets an empty directory there that goes away with it,
+#   so it writes nothing under the real ~/.claude, which holds the
+#   user-level permission settings and plugins.
 # - ~/.claude/projects holds every project's session transcripts and
 #   auto-memory, this tracker's interactive sessions included. The
 #   stage gets a directory of its own in its place: it can neither
@@ -1033,16 +1252,18 @@ fi
 # - The headless token is in the environment claude runs with, and in
 #   no other stage's. systemd reads the file before it sets up the
 #   namespace that hides it.
-STATE="${XDG_STATE_HOME:-${HOME}/.local/state}/${UNIT}"
-
 run_stage agent \
   -p "EnvironmentFile=-${HOME}/.config/claude/headless-token.env" \
+  -p "BindReadOnlyPaths=${WORKTREE}" \
+  ${AGENT_SHOWN} \
   -p "ReadWritePaths=${WORKTREE}/site/content" \
   -p "ReadWritePaths=${WORKTREE}/.scratch" \
-  -p "ReadWritePaths=${HOME}/.claude/session-env" \
+  -p "TemporaryFileSystem=${HOME}/.claude/session-env" \
   -p "StateDirectory=${UNIT}" \
   -p StateDirectoryMode=0700 \
   -p "BindPaths=${STATE}:${HOME}/.claude/projects"
 
 # commit: git's metadata only. The worktree is read, not written.
-run_stage commit $(git_writable)
+run_stage commit \
+  -p "BindReadOnlyPaths=${WORKTREE}" \
+  $(git_writable)

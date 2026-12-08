@@ -3,6 +3,13 @@
 # One path per line, matched exactly; `~/` is the home directory.
 # Lines starting with `#` are comments.
 #
+# These are also the only clones the agent's stage is shown: the
+# wrapper binds each into the stage's otherwise empty home directory.
+# A clone a helper under scripts/ reads on its own has to be listed
+# too, or the helper finds nothing there. No white space, colon,
+# quote or backslash in a path: systemd could not be given it, and
+# the wrapper refuses to run.
+#
 # Keep this to the clones the CLAUDE.md recipes read, and give each
 # a `refresh-clone@` pair in the systemd unit, so that it is fetched
 # before a run. A repository's own configuration can make git run a

@@ -1253,34 +1253,50 @@ advisory: they rest on Claude Code's permission rules, and one
 command those pass that writes a file (`git log --output` was one)
 writes anywhere this user can.  The
 wrapper starts each stage as a transient systemd unit of its own
-(`systemd-run`), with everything read-only (`ProtectSystem=strict`,
-`ProtectHome=read-only`) except what that stage must write:
+(`systemd-run`), with everything read-only (`ProtectSystem=strict`)
+except what that stage must write:
 
 - **prepare** — the worktree and the tracker's own `.git`;
-- **agent** — the pages under `site/content/`, the worktree's
-  `.scratch/` directory, and `~/.claude/session-env`, which Claude
-  Code writes on every Bash call.  Not the rest of the worktree (its
+- **agent** — the pages under `site/content/` and the worktree's
+  `.scratch/` directory.  Not the rest of the worktree (its
   `.claude/`, `scripts/`, `CLAUDE.md`), and nothing of git's: the
   agent cannot commit, stage, or touch a ref;
 - **commit** — the tracker's own `.git`.
+
+A stage does not see the home directory either.  In its place is an
+empty read-only one (`TemporaryFileSystem=`) holding only what the
+wrapper binds into it: this checkout, the worktree and the user's git
+configuration for every stage, and for the agent also the clones in
+`scripts/git-clones`, `claude` itself, and of `~/.claude` what
+configures Claude Code: `settings.json`, the Markdown at its top, and
+the `hooks`, `skills`, `plugins`, `agents`, `commands` and `rules`
+directories with what their links lead to (plus a `session-env` and a
+`projects` directory of its own).  Nothing else under `~` exists
+there: no other project, no other dotfile, no key, none of Claude
+Code's history, and not `~/.claude.json`.  `/run/user`, where the
+user's bus and agent sockets are, is empty too.  A recipe that starts reading
+something new under `~` needs it named: a clone in
+`scripts/git-clones`, anything else in the wrapper's `agent_shown`.
 
 Where `.git` is writable, its `hooks`, `config` and `info` are not:
 the first two are executable code, and `info/attributes` would apply
 to every path in the worktree.  The shared clones are read-only
 throughout; units of their own fetch them first
 (the `refresh-clone@.service` instances this tracker's unit names).
-`InaccessiblePaths` hides the credentials no stage needs
-(`~/.ssh`, the headless token's env file, …); the token itself is in
-the agent stage's environment only.  The service unit that the sweep
-starts writes nothing: it runs the wrapper, and the stages' output
-comes back into its journal.
+The headless token's env file is not in any stage's home; the token
+itself is in the agent stage's environment only.  The service unit
+that the sweep starts writes nothing: it runs the wrapper, and the
+stages' output comes back into its journal.  It still sees the home
+directory, read-only and with `InaccessiblePaths` over the credential
+files, because the wrapper works out from it what to show each stage.
 
 A run that fails before its commit (the agent out of budget, a
 refused commit) commits nothing, and the next run discards what it
 left edited, listing it in the journal first.  So does a change made
 by hand in the auto-update worktree: do not edit there.
 
-The agent's stage also gets a `~/.claude/projects` of its own, so it reads no
+The `~/.claude/projects` the agent's stage gets is a directory of its
+own, so it reads no
 other project's transcripts or auto-memory there and writes none (the
 wrapper switches auto-memory off as well).  Its own transcripts — the
 only per-command record of what a run was allowed and refused — are
