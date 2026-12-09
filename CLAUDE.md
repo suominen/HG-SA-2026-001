@@ -97,7 +97,7 @@ follow `~/src/cve-tracker-template/LIFECYCLE.md` § "Retiring a tracker".
 ├── systemd/                                     # user-level service unit
 │   └── hg-sa-2026-001-tracker-update.service    # runs scripts/auto-update
 ├── flake.nix, .envrc                            # Nix dev shell: hugo + go + git + resvg + curl
-├── Makefile                                     # `make build`, `make dist`, `make banner`, `make check`
+├── Makefile                                     # `make build`, `make dist`, `make banner`, `make check`, `make check-live`
 ├── LICENSE                                      # CC BY 4.0
 ├── README.md                                    # user-facing project README
 ├── WEBSITE.md                                   # publication plan / decisions log

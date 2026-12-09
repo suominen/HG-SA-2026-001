@@ -58,6 +58,8 @@ hugo server          # http://localhost:1313/HG-SA-2026-001/
 make build       # local build into site/public/
 make dist        # build, then rsync to haig:/HG-SA-2026-001/
 make banner      # re-rasterise the social banner SVG → PNG (needs resvg + the banner fonts)
+make check       # run the helper-script tests in tests/
+make check-live  # the same, plus the tests that read the network
 ```
 
 `make dist` runs `make build` first. `make banner` is only needed after
@@ -118,7 +120,7 @@ not have yet as `absent`, so a row can be seeded ahead of the branch.
 ├── flake.nix              # Nix dev environment (build, banner, publish, lookup tools)
 ├── .envrc                 # direnv hook → `use flake`
 ├── .gitignore
-├── Makefile               # `make build`, `make dist`, `make banner`, `make check`
+├── Makefile               # `make build`, `make dist`, `make banner`, `make check`, `make check-live`
 ├── LICENSE                # CC BY 4.0
 ├── README.md              # this file
 ├── CLAUDE.md              # project instructions for Claude Code
