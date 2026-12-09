@@ -5,7 +5,7 @@ SSH_IDENTITY := $(HOME)/.ssh/id-kimmo-cloud-htdocs
 BANNER_SVG := $(SITE)/assets/hg-sa-2026-001-tracker.svg
 BANNER_PNG := $(SITE)/static/hg-sa-2026-001-tracker.png
 
-.PHONY: build dist banner check
+.PHONY: build dist banner check check-live
 
 # Rasterise the social-media / OpenGraph banner from its SVG source.
 # The PNG is committed, so this — and the resvg + banner-fonts
@@ -23,3 +23,9 @@ dist: build
 # Run the helper-script tests under scripts/.
 check:
 	python3 -m unittest discover -s tests
+
+# The same, plus the tests that read the network: a package tracker's
+# debian-versions and nixpkgs-versions run with their shipped
+# defaults (tests/test_shipped_defaults.py).
+check-live:
+	TRACKER_LIVE=1 python3 -m unittest discover -s tests

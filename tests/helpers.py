@@ -8,8 +8,11 @@ of the real web servers, so every test drives the real script with no
 network access.
 
 The scripts carry placeholder tokens in the template and real values
-in a seeded tracker; the tests never depend on either, because
+in a seeded tracker; the helper tests never depend on either, because
 they pass every package name, branch, and id list as options.
+(Two files are the exception, and skip in the template:
+test_table_groups.py checks the tracker's own scripts/table-groups,
+and test_shipped_defaults.py runs the helpers on their defaults.)
 """
 
 import functools

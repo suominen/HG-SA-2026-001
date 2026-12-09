@@ -3,6 +3,8 @@
 Each tracked expression under the package directory pins a version;
 the script prints one version column per expression, and the tracked
 ids named anywhere in the package directory (file names or contents).
+An expression may also be <file>:<attribute>, one of several
+attributes a single file defines, each with its own version.
 Channel pointers come from a loopback HTTP stand-in for
 channels.nixos.org.
 """
@@ -29,6 +31,26 @@ def tree(stable, mainline=None, extra=None):
         files[PKG_DIR + "/mainline.nix"] = expr(mainline)
     files.update(extra or {})
     return files
+
+
+def attrs(*pairs, extra="", before=""):
+    """A file defining one attribute per (name, body) pair, the way
+    nixpkgs' openssl/default.nix does; a body without a newline is a
+    plain version.  `before` goes ahead of the definitions inside
+    the set, `extra` after them."""
+    out = "{ lib, callPackage }:\nlet\n"
+    out += "  common =\n    {\n      version,\n      hash,\n    }:\n"
+    out += "    stdenv.mkDerivation {\n      inherit version;\n"
+    out += '      a = lib.versionAtLeast version "3.0";\n    };\n'
+    out += "in\n{\n" + before
+    for name, body in pairs:
+        if "\n" not in body:
+            body = '    version = "%s";\n    hash = "sha256-x";\n' % body
+        out += "  %s = common {\n%s  };\n\n" % (name, body)
+    return out + extra + "}\n"
+
+CANNOT_READ = ("Cannot read the version pinned by default.nix:foo_3_5"
+               " at branch:master")
 
 
 class NixpkgsVersionsTest(TempDirTest):
@@ -159,6 +181,272 @@ class NixpkgsVersionsTest(TempDirTest):
         out = rows(self.lookup("branch:master", "nixos-26.05").stdout)
         self.assertEqual(out[0][3], "-")
         self.assertEqual(out[1][3], "CVE-2026-6103,CVE-2026-91765")
+
+    def attr_tree(self, *pairs, extra="", before=""):
+        files = {PKG_DIR + "/default.nix":
+                 attrs(*pairs, extra=extra, before=before)}
+        self.repo.publish("master", self.repo.commit(files))
+
+    def test_attribute_versions(self):
+        self.attr_tree(("foo_3_5", "3.5.10"), ("foo_4_1", "4.1.1"))
+        result = self.lookup(
+            "branch:master",
+            exprs="default.nix:foo_4_1 default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "4.1.1", "3.5.10", "-")])
+
+    def test_attribute_and_file_expressions_mix(self):
+        files = tree("1.30.4")
+        files[PKG_DIR + "/default.nix"] = attrs(("foo_3_5", "3.5.10"))
+        self.repo.publish("master", self.repo.commit(files))
+        out = rows(self.lookup(
+            "branch:master",
+            exprs="stable.nix default.nix:foo_3_5").stdout)
+        self.assertEqual(out, [("branch:master", "1.30.4", "3.5.10", "-")])
+
+    def test_attribute_name_is_matched_whole(self):
+        # foo_3 is not foo_3_5, and not a use, a comparison or a
+        # commented-out definition of the name either.
+        self.attr_tree(("foo_3_5", "3.5.10"), ("foo_3", "3.0.22"),
+                       before="  default = foo_3;\n"
+                              "  foo_3x = foo_3_5;\n"
+                              "  foo_3 == null;\n"
+                              "  # foo_3 = common {\n"
+                              '  #   version = "0.9";\n'
+                              "  # };\n")
+        out = rows(self.lookup("branch:master",
+                               exprs="default.nix:foo_3").stdout)
+        self.assertEqual(out, [("branch:master", "3.0.22", "-")])
+
+    def test_attribute_the_file_lacks_is_none(self):
+        # A release branch keeps attributes the development branch
+        # dropped: a missing one is an answer, not a failure.
+        self.attr_tree(("foo_3_5", "3.5.10"))
+        result = self.lookup(
+            "branch:master",
+            exprs="default.nix:foo_3_6 default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "none", "3.5.10", "-")])
+
+    def test_attribute_used_but_not_defined_is_none(self):
+        self.attr_tree(("foo_3_5", "3.5.10"),
+                       extra="  bar = baz { foo_3_6 = null; };\n")
+        out = rows(self.lookup(
+            "branch:master",
+            exprs="default.nix:foo_3_5 default.nix:foo_3_6").stdout)
+        self.assertEqual(out, [("branch:master", "3.5.10", "none", "-")])
+
+    def test_attribute_in_a_missing_file_fails(self):
+        self.repo.publish("master", self.repo.commit(tree("1.30.4")))
+        result = self.lookup("branch:master",
+                             exprs="default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(CANNOT_READ, result.stderr)
+
+    def test_attribute_without_a_version_fails(self):
+        # The next attribute's version is not this one's.
+        self.attr_tree(("foo_3_5", '    hash = "sha256-x";\n'),
+                       ("foo_4_1", "4.1.1"))
+        result = self.lookup("branch:master",
+                             exprs="default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(CANNOT_READ, result.stderr)
+
+    def test_attribute_with_a_templated_version_fails(self):
+        self.attr_tree(("foo_3_5",
+                        '    version = "${major}.${minor}";\n'))
+        result = self.lookup("branch:master",
+                             exprs="default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(CANNOT_READ, result.stderr)
+
+    def test_attribute_that_is_an_alias_fails(self):
+        # An error, not `none`: the name is defined.
+        self.attr_tree(("foo_4_1", "4.1.1"),
+                       before="  foo_3_5 = foo_4_1;\n")
+        result = self.lookup("branch:master",
+                             exprs="default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(CANNOT_READ, result.stderr)
+
+    def test_attribute_value_on_the_next_line(self):
+        self.attr_tree(("foo_4_1", "4.1.1"),
+                       before="  foo_3_5 =\n    common {\n"
+                              '      version = "3.5.10";\n    };\n')
+        out = rows(self.lookup("branch:master",
+                               exprs="default.nix:foo_3_5").stdout)
+        self.assertEqual(out, [("branch:master", "3.5.10", "-")])
+
+    def test_attribute_body_with_blank_and_comment_lines(self):
+        self.attr_tree(("foo_3_5",
+                        '\n    # version = "0.9";\n'
+                        '    xversion = "0.8";\n\n'
+                        '    version = "3.5.10";\n'))
+        out = rows(self.lookup("branch:master",
+                               exprs="default.nix:foo_3_5").stdout)
+        self.assertEqual(out, [("branch:master", "3.5.10", "-")])
+
+    def test_attribute_version_is_read_inside_nested_sets(self):
+        # A nested attribute set before the version does not end the
+        # attribute: only a line indented like its name does.
+        self.attr_tree(("foo_3_5",
+                        '    extraMeta = {\n      a = 1;\n    };\n'
+                        '    version = "3.5.10";\n'))
+        out = rows(self.lookup("branch:master",
+                               exprs="default.nix:foo_3_5").stdout)
+        self.assertEqual(out, [("branch:master", "3.5.10", "-")])
+
+    def test_version_in_a_nested_set_is_not_the_attributes(self):
+        nested = '    passthru = {\n      version = "9";\n    };\n'
+        own = '    version = "3.5.10";\n'
+        for body in (nested + own, own + nested):
+            with self.subTest(body=body):
+                self.attr_tree(("foo_3_5", body))
+                out = rows(self.lookup("branch:master",
+                                       exprs="default.nix:foo_3_5").stdout)
+                self.assertEqual(out, [("branch:master", "3.5.10", "-")])
+
+    def test_first_of_two_versions_at_one_depth(self):
+        self.attr_tree(("foo_3_5",
+                        '    version = "3.5.10";\n'
+                        '    version = "9";\n'))
+        out = rows(self.lookup("branch:master",
+                               exprs="default.nix:foo_3_5").stdout)
+        self.assertEqual(out, [("branch:master", "3.5.10", "-")])
+
+    def test_attribute_on_one_line_fails(self):
+        # The reader goes by lines: an error, not a guess.
+        self.attr_tree(("foo_4_1", "4.1.1"),
+                       before='  foo_3_5 = common { version = "3.5.10"; };\n')
+        result = self.lookup("branch:master",
+                             exprs="default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(CANNOT_READ, result.stderr)
+
+    def test_attribute_with_an_empty_version_fails(self):
+        self.attr_tree(("foo_3_5", '    version = "";\n'))
+        result = self.lookup("branch:master",
+                             exprs="default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(CANNOT_READ, result.stderr)
+
+    def test_attribute_one_branch_has_and_another_lacks(self):
+        both = {PKG_DIR + "/default.nix":
+                attrs(("foo_3_5", "3.5.10"), ("foo_4_1", "4.1.1"))}
+        self.repo.publish("release", self.repo.commit(both))
+        self.attr_tree(("foo_4_1", "4.1.2"))
+        result = self.lookup(
+            "branch:master", "branch:release",
+            exprs="default.nix:foo_3_5 default.nix:foo_4_1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("branch:master", "none", "4.1.2", "-"),
+            ("branch:release", "3.5.10", "4.1.1", "-"),
+        ])
+
+    def test_attribute_with_a_computed_version_fails(self):
+        # The attribute's own version is not a literal: a literal
+        # deeper down is some other set's, not a stand-in for it.
+        for own in ('    version = mk "3" "5";\n',
+                    "    inherit version;\n",
+                    "    inherit (pins) hash version;\n"):
+            with self.subTest(own=own):
+                self.attr_tree(("foo_3_5",
+                                own +
+                                "    src = fetch {\n"
+                                '      version = "9.9";\n    };\n'))
+                result = self.lookup("branch:master",
+                                     exprs="default.nix:foo_3_5")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(CANNOT_READ, result.stderr)
+
+    def test_inherit_of_another_name_is_not_a_version(self):
+        self.attr_tree(("foo_3_5",
+                        "    inherit (pins) versionCheckHook;\n"
+                        "    passthru = {\n"
+                        '      version = "3.5.10";\n    };\n'))
+        out = rows(self.lookup("branch:master",
+                               exprs="default.nix:foo_3_5").stdout)
+        self.assertEqual(out, [("branch:master", "3.5.10", "-")])
+
+    def test_definition_is_the_least_indented_of_several(self):
+        # A deeper `name = ...` ahead of the definition belongs to
+        # a nested set, with or without a version of its own.
+        for nested in ("    foo_3_5 = nixosTests.foo;\n",
+                       "    foo_3_5 = other {\n"
+                       '      version = "0.9";\n    };\n'):
+            with self.subTest(nested=nested):
+                self.attr_tree(("foo_3_5", "3.5.10"),
+                               before="  tests = {\n" + nested +
+                                      "  };\n")
+                result = self.lookup("branch:master",
+                                     exprs="default.nix:foo_3_5")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(rows(result.stdout),
+                                 [("branch:master", "3.5.10", "-")])
+
+    def test_file_defining_no_tracked_attribute_fails(self):
+        # Every attribute missing is the definitions having moved,
+        # not every package having been dropped.
+        self.attr_tree(("bar_1", "1.0"))
+        result = self.lookup(
+            "branch:master",
+            exprs="default.nix:foo_3_5 default.nix:foo_4_1")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("No tracked attribute in default.nix at branch:master",
+                      result.stderr)
+
+    def test_one_attribute_file_may_lack_its_only_attribute_of_many(self):
+        # Two files: the check is per file.
+        files = {PKG_DIR + "/default.nix": attrs(("foo_3_5", "3.5.10")),
+                 PKG_DIR + "/other.nix": attrs(("bar_1", "1.0"))}
+        self.repo.publish("master", self.repo.commit(files))
+        result = self.lookup(
+            "branch:master",
+            exprs="default.nix:foo_3_5 other.nix:foo_4_1")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("No tracked attribute in other.nix at branch:master",
+                      result.stderr)
+
+    def test_unsafe_attribute_names_are_refused(self):
+        for exprs in ("default.nix:", "default.nix:a;b",
+                      "default.nix:-x", "default.nix:a:b",
+                      "default.nix:a.b", "default.nix:a$b",
+                      "default.nix:3x", "default.nix:a\\nb",
+                      "default.nix:a-b", "default.nix:a+b",
+                      "default.nix:a/b", "default.nix:a'b",
+                      "default.nix:a*b"):
+            with self.subTest(exprs=exprs):
+                result = self.lookup("branch:master", exprs=exprs)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Invalid attribute", result.stderr)
+
+    def test_expression_without_a_file_is_refused(self):
+        result = self.lookup("branch:master", exprs=":foo")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("Invalid expression", result.stderr)
+
+    def test_unresolved_row_has_a_column_per_attribute(self):
+        self.channel("nixos-unstable", MISSING)
+        result = self.lookup(
+            "nixos-unstable",
+            exprs="default.nix:foo_3_5 default.nix:foo_4_1")
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(rows(result.stdout),
+                         [("nixos-unstable", "-", "-", "unresolved")])
 
     def test_unreadable_file_fails(self):
         files = tree("1.30.3", "1.31.2", {PKG_DIR + "/fix.patch":

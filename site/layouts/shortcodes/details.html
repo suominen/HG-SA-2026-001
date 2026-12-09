@@ -5,15 +5,25 @@
        own does not see the page's link reference definitions
        (`[id]: url` lines), so they are appended to the inner
        Markdown first; a `[text][id]` link inside the block then
-       resolves like one outside it. The pattern takes a one-line
-       definition -- label, colon, destination, optional quoted or
-       parenthesised title -- so a look-alike in a code fence is not
-       picked up; a definition split over two lines is the one shape
-       it cannot see, so keep each on one line. Each definition goes
-       in a paragraph of its own: one that fails to parse then leaks
-       only itself. */ -}}
+       resolves like one outside it. The pattern takes a plain
+       one-line definition -- label, colon, destination, optional
+       quoted or parenthesised title -- and neither the label nor
+       the title may hold a newline, so a line that only opens a
+       bracket or a title does not match on to a later line. What
+       the pattern cannot see stays unresolved inside the block: a
+       definition split over lines, one whose title holds an escaped
+       delimiter, one whose angle-bracketed destination holds a
+       space, and one inside a blockquote or a list item. Keep each
+       on one line, at the left margin, and plain. The pattern reads
+       the raw page and knows nothing of code fences: a look-alike
+       in one is passed over only when it is not itself a valid
+       one-line definition. A valid one is collected like any other,
+       and ahead of the real definition of the same label it wins
+       inside the block, while the page outside still uses the real
+       one. Each definition goes in a paragraph of its own: one that
+       fails to parse then leaks only itself. */ -}}
 {{- $inner := .Inner -}}
-{{- with findRE `(?m)^ {0,3}\[(?:[^\]\\]|\\.)+\]:[ \t]*\S+(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$` .Page.RawContent -}}
+{{- with findRE `(?m)^ {0,3}\[(?:[^\]\\\n]|\\.)+\]:[ \t]*\S+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$` .Page.RawContent -}}
 {{- $inner = printf "%s\n\n%s\n" $inner (delimit . "\n\n") -}}
 {{- end -}}
 <details{{ if .Get "open" }} open{{ end }}>

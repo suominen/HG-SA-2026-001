@@ -712,6 +712,23 @@ there is patches or a move to 7.2.6. Read the expression, not just
 the version string, and confirm every applicable advisory is covered
 before calling a patched row Fixed.
 
+**Several attributes in one file.** Where nixpkgs defines every
+series of the package in a single file, one attribute each
+(`openssl_3_5 = common { version = "…"; … };` in
+`openssl/default.nix`), the helper's `EXPRS` lists
+`<file>:<attribute>` expressions and the column is the version
+inside that attribute's definition. **`none` in a column means the
+channel's file does not define that attribute**: the channel has no
+such package and no such row — a release branch keeps attributes the
+development branch has dropped. A file defining none of its tracked
+attributes is an error, not a row of `none`s: the definitions have
+moved, and the expression list needs an interactive session. A
+`none` where the table has a row, or a version where it has none, is
+not fixed by adding or removing rows: report it in the commit
+message. The ids column still covers the whole directory, so it
+cannot say which attribute a patch belongs to — read the expression
+for that attribute before calling a patched row Fixed.
+
 **A row is Staged whenever the fix is upstream of it** (the user
 decided this on 2026-12-06). A fix reaches a row along one of two
 chains:

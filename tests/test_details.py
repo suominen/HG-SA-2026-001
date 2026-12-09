@@ -112,9 +112,11 @@ class DetailsTest(unittest.TestCase):
         self.assertIn('<a href="https://example.invalid/ref">link</a>', html)
         self.assertNotIn("[ref]", html)
 
-    def test_definition_look_alike_in_a_code_fence_is_harmless(self):
-        # A recipe block may hold a line shaped like a definition; it
-        # must neither break the real definitions nor leak as text.
+    def test_malformed_look_alike_in_a_code_fence_is_harmless(self):
+        # A recipe block may hold a line shaped like a definition but
+        # not valid as one (here a destination followed by a bare
+        # word); it must neither break the real definitions nor leak
+        # as text.
         html = self.render(
             '{{< details summary="Log" >}}\n'
             "- a [link][ref]\n\n"
@@ -126,6 +128,83 @@ class DetailsTest(unittest.TestCase):
         self.assertIn('<a href="https://example.invalid/ref">link</a>', html)
         self.assertEqual(html.count("[foo]: bar baz"), 1)
         self.assertNotIn("[ref]", html)
+
+    def test_well_formed_definition_in_a_code_fence_is_collected(self):
+        # The shortcode reads the raw page and knows nothing of code
+        # fences: a valid one-line definition inside one is collected
+        # like any other. It shows once, as code, and the copy
+        # appended to the block is consumed as a definition.
+        html = self.render(
+            '{{< details summary="Log" >}}\n'
+            "- a [link][ref] and a [fenced][foo] one\n\n"
+            "```\n"
+            "[foo]: https://example.invalid/foo\n"
+            "```\n"
+            "{{< /details >}}\n\n"
+            "[ref]: https://example.invalid/ref\n")
+        self.assertIn('<a href="https://example.invalid/ref">link</a>', html)
+        self.assertIn('<a href="https://example.invalid/foo">fenced</a>',
+                      html)
+        self.assertEqual(html.count("[foo]: https://example.invalid/foo"), 1)
+        self.assertIn("<code>[foo]: https://example.invalid/foo", html)
+        self.assertNotIn("[ref]", html)
+
+    def test_fence_definition_ahead_of_the_real_one_shadows_it_in_the_block(
+            self):
+        # A known limit, recorded rather than wanted: of two
+        # definitions of one label the first wins, so a fenced one
+        # ahead of the real one takes over inside the block. The page
+        # outside never sees the fenced one and keeps the real target.
+        html = self.render(
+            "An [outside][ref] link.\n\n"
+            '{{< details summary="Log" >}}\n'
+            "- an [inside][ref] link\n\n"
+            "```\n"
+            "[ref]: https://example.invalid/fence\n"
+            "```\n"
+            "{{< /details >}}\n\n"
+            "[ref]: https://example.invalid/ref\n")
+        self.assertIn('<a href="https://example.invalid/ref">outside</a>',
+                      html)
+        self.assertIn('<a href="https://example.invalid/fence">inside</a>',
+                      html)
+
+    def test_unclosed_bracket_line_does_not_leak_into_the_block(self):
+        # A label stays on one line. A line that only opens a bracket
+        # must not match on through the following lines, blank ones
+        # included, to the `]: url` of a later definition: that would
+        # put the line into the block as text. No `]` may stand
+        # between the two here, or the runaway match stops at it and
+        # the test proves nothing.
+        html = self.render(
+            '{{< details summary="Log" >}}\n'
+            "- inside [see][ref]\n"
+            "{{< /details >}}\n\n"
+            "[unclosed bracket text\n\n"
+            "[ref]: https://example.invalid/ref\n")
+        self.assertIn('<a href="https://example.invalid/ref">see</a>', html)
+        self.assertEqual(html.count("unclosed bracket text"), 1)
+        self.assertNotIn("][ref]", html)
+
+    def test_unclosed_title_does_not_swallow_the_following_lines(self):
+        # A title stays on one line too. A line that opens a title
+        # and never closes it must not match on to a later line
+        # ending in the closing delimiter, taking the paragraphs
+        # between into the block.
+        for opener, closer in (('"', '"'), ("'", "'"), ("(", ")")):
+            with self.subTest(opener=opener):
+                html = self.render(
+                    '{{< details summary="Log" >}}\n'
+                    "- inside [see][ref]\n"
+                    "{{< /details >}}\n\n"
+                    "[ref]: https://example.invalid/ref\n"
+                    "[open]: https://example.invalid/open "
+                    + opener + "begun\n\n"
+                    "stray paragraph text\n\n"
+                    "the end " + closer + "\n")
+                self.assertIn(
+                    '<a href="https://example.invalid/ref">see</a>', html)
+                self.assertEqual(html.count("stray paragraph text"), 1)
 
     def test_other_definition_shapes_resolve(self):
         html = self.render(

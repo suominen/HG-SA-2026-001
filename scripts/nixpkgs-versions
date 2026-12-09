@@ -132,11 +132,24 @@ Print one tab-separated line per tracked channel:
 
 	<channel> <version> [<version> ...] <ids|->
 
-There is one version column per tracked expression (${EXPRS}), in
-that order: the version each pins at the channel's current revision
--- one column per upstream track in the tracker's tables. An
-expression that is missing, or whose \`version = "...";\` cannot be
-read, is an error rather than a guess.
+There is one version column per tracked expression, in that order:
+the version each pins at the channel's current revision -- one column
+per upstream track in the tracker's tables. An expression that is
+missing, or whose \`version = "...";\` cannot be read, is an error
+rather than a guess. The default expressions:
+
+	${EXPRS}
+
+An expression of the form <file>:<attribute> is one of several
+attributes a single file defines, each with a version of its own:
+the column is the attribute's own version, the least indented one
+inside \`<attribute> = ...\`. A file that does not define the
+attribute at that revision prints \`none\` in its column, as long
+as it defines another tracked one -- a release branch keeps
+attributes the development branch has dropped, so that is an answer.
+The file itself missing is still an error, and so is a file that
+defines none of the attributes tracked in it, which means the
+definitions have moved.
 
 The last column lists the tracked advisory ids (one per line in the
 ids file, default: tracked-ids next to this script) named anywhere in
@@ -185,16 +198,116 @@ Options:
 EOF
 }
 
-# Print the version an expression pins at rev, or nothing.
+# Print the version an expression pins at rev, or nothing. For a
+# <file>:<attribute> expression that is the attribute's own version,
+# or `none` when the file does not define the attribute at all.
+#
+# The definition is a line starting `<attribute> =` (of several, the
+# least indented, since a deeper one belongs to a nested set) and
+# runs to the next line indented no deeper than the name. Its own
+# version is the least indented `version = ...` or `inherit ...
+# version` in there; one that is not a quoted literal prints nothing
+# rather than letting a nested set's literal stand in for it.
+#
+# The reader goes by lines and indentation, not by Nix syntax. Known
+# limits: a look-alike definition inside a /* */ comment is read as
+# a definition; a definition that does not start its line, or that
+# quotes the name, is not seen (`none`, unless no tracked attribute
+# of the file is seen either); and indentation is counted in
+# characters, so a file indented with tabs, or a mix, is not
+# supported (nixpkgs is formatted with spaces).
 pinned_version()
 {
-    local rev file
+    local rev file attr
     rev="${1}"
-    file="${2}"
+    file="${2%%:*}"
+    attr=
+    case "${2}" in
+    *:*)
+	attr="${2#*:}"
+	;;
+    esac
 
-    nixpkgs_git cat-file blob "${rev}:${PKG_DIR}/${file}" 2> /dev/null |
-    sed -n 's/^[ 	]*version[ 	]*=[ 	]*"\([^"]*\)".*/\1/p' |
-    sed -n 1p
+    nixpkgs_git cat-file blob "${rev}:${PKG_DIR}/${file}" \
+	> "${tmp}/expr" 2> /dev/null ||
+    return 0
+
+    if [ -z "${attr}" ]
+    then
+	sed -n 's/^[ 	]*version[ 	]*=[ 	]*"\([^"]*\)".*/\1/p' \
+	    "${tmp}/expr" |
+	sed -n 1p
+	return 0
+    fi
+
+    awk -v attr="${attr}" '
+	function indent(s)
+	{
+	    match(s, /^[ \t]*/)
+	    return RLENGTH
+	}
+	{
+	    lines[NR] = $0
+	}
+	END {
+	    start = 0
+	    for (i = 1; i <= NR; i++) {
+		line = lines[i]
+		sub(/^[ \t]*/, "", line)
+		if (index(line, attr) != 1) {
+		    continue
+		}
+		rest = substr(line, length(attr) + 1)
+		if (rest !~ /^[ \t]*=([^=]|$)/) {
+		    continue
+		}
+		here = indent(lines[i])
+		if (!start || here < depth) {
+		    start = i
+		    depth = here
+		}
+	    }
+	    if (!start) {
+		print "none"
+		exit
+	    }
+
+	    seen = 0
+	    version = ""
+	    for (i = start + 1; i <= NR; i++) {
+		line = lines[i]
+		if (line ~ /^[ \t]*$/) {
+		    continue
+		}
+		here = indent(line)
+		if (here <= depth) {
+		    break
+		}
+		if (seen && here >= shallowest) {
+		    continue
+		}
+		if (line ~ /^[ \t]*version[ \t]*=/) {
+		    literal = ""
+		    if (match(line, /^[ \t]*version[ \t]*=[ \t]*"[^"]*"/)) {
+			literal = substr(line, RSTART, RLENGTH)
+			sub(/^[^"]*"/, "", literal)
+			sub(/"$/, "", literal)
+		    }
+		} else if (line ~ /^[ \t]*inherit[ \t(]/ &&
+		    line ~ /[ \t]version([ \t;]|$)/) {
+		    literal = ""
+		} else {
+		    continue
+		}
+		version = literal
+		shallowest = here
+		seen = 1
+	    }
+	    if (version != "") {
+		print version
+	    }
+	}
+    ' "${tmp}/expr"
 }
 
 # Print the tracked ids the package directory names at rev,
@@ -301,7 +414,18 @@ check_base_url "${CHANNEL_URL}" "${CHANNEL_URL_DEFAULT}"
 check_name directory "${PKG_DIR}" '/'
 for v in ${EXPRS}
 do
-    check_name expression "${v}" '/'
+    check_name expression "${v%%:*}" '/'
+    case "${v}" in
+    *:*)
+	# An attribute name reaches an awk variable: a plain
+	# identifier only.
+	case "${v#*:}" in
+	''|[!A-Za-z_]*|*[!A-Za-z0-9_]*)
+	    die "Invalid attribute: ${v}"
+	    ;;
+	esac
+	;;
+    esac
 done
 for v in ${CHANNELS}
 do
@@ -415,9 +539,20 @@ do
     fi
 
     line="${channel}"
+    wanted=
+    defined=
     for file in ${EXPRS}
     do
 	version="$(pinned_version "${rev}" "${file}")"
+	case "${file}" in
+	*:*)
+	    wanted="${wanted} ${file%%:*}"
+	    if [ "${version}" != none ]
+	    then
+		defined="${defined} ${file%%:*} "
+	    fi
+	    ;;
+	esac
 	# An interpolated "${major}.${minor}" is not a version either.
 	case "${version}" in
 	''|*'${'*)
@@ -425,6 +560,19 @@ do
 	    ;;
 	esac
 	line="${line}	${version}"
+    done
+
+    # Every attribute of a file missing is the definitions having
+    # moved, not every package having been dropped.
+    for file in ${wanted}
+    do
+	case "${defined}" in
+	*" ${file} "*)
+	    ;;
+	*)
+	    die "No tracked attribute in ${file} at ${channel}"
+	    ;;
+	esac
     done
 
     # Assign first: a die inside a substitution used as a printf
