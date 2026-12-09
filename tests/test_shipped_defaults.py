@@ -48,6 +48,14 @@ STALE = re.compile(r"^\S+: .* not fetched in the last 24 hours; "
 #   "base-import-versions": [["-c", "dist/a/file.c", "netbsd"],
 #                            ["freebsd"]],
 # so that what is tested stays what the headless run types.
+#
+# Add every other run the recipe makes that names a package, port,
+# branch, or expression of its own (-b, -c, -d, -e, -p): those names
+# are in the recipe alone, so no default covers them, e.g.
+#   "nixpkgs-versions": [[],
+#                        ["-d", "pkgs/a/dir", "-e", "a.nix b.nix"]],
+# A run that differs from a listed one only in the channels or
+# branches it reads needs no entry.
 RUNS = {
     "pkgsrc-versions": [[]],
     "freebsd-ports-versions": [[]],
