@@ -49,6 +49,12 @@
             gnused
             gawk
 
+            # xz unpacks snapshot.debian.org's past testing indexes,
+            # which date a forky fix; dpkg compares versions for a
+            # package tracker's scripts/debian-versions.
+            xz
+            dpkg
+
             # Unpack a kernel RPM by hand (`bsdtar -xOf kernel-*.rpm`),
             # zstd payloads included; no rpm2cpio + cpio needed.
             libarchive

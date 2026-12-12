@@ -68,12 +68,15 @@ class NixpkgsVersionsTest(TempDirTest):
         self.web.put(name + "/git-revision", sha)
 
     def lookup(self, *args, exprs="stable.nix mainline.nix", fetched=0,
-               pending=""):
+               pending="", suffix=""):
         """Run the script; pending=None leaves -p out, so the
-        script's built-in pending list applies."""
+        script's built-in pending list applies.  The suffix is
+        always given (empty: none), so a tracker's built-in one
+        does not reach the fixtures; suffix=None leaves -s out."""
         if fetched is not None:
             self.repo.fetched(days_ago=fetched)
         opts = [] if pending is None else ["-p", pending]
+        opts += [] if suffix is None else ["-s", suffix]
         return run([SCRIPT, "-c", self.server.url(), "-d", PKG_DIR,
                     "-e", exprs, "-i", self.ids] + opts
                    + ["-r", self.repo.path] + list(args))
@@ -160,6 +163,204 @@ class NixpkgsVersionsTest(TempDirTest):
         self.repo.publish("master", self.repo.commit(tree("1.26.1")))
         out = rows(self.lookup("branch:master", exprs="stable.nix").stdout)
         self.assertEqual(out, [("branch:master", "1.26.1", "-")])
+
+    def suffixed(self, body, suffix="patchSuffix"):
+        """Publish one expression whose set holds `body` after the
+        version, and look it up with the given suffix name."""
+        files = {PKG_DIR + "/stable.nix": expr("2.44", body)}
+        self.repo.publish("master", self.repo.commit(files))
+        return self.lookup("branch:master", exprs="stable.nix",
+                           suffix=suffix)
+
+    def test_suffix_is_appended_to_the_version(self):
+        result = self.suffixed('  patchSuffix = "-79";\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44-79", "-")])
+
+    def test_suffix_is_not_read_unless_asked_for(self):
+        result = self.suffixed('  patchSuffix = "-79";\n', suffix="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44", "-")])
+
+    def test_empty_suffix_leaves_the_version_alone(self):
+        result = self.suffixed('  patchSuffix = "";\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44", "-")])
+
+    def test_suffix_the_file_lacks_fails(self):
+        result = self.suffixed("")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("stable.nix", result.stderr)
+
+    def test_suffix_name_is_matched_whole(self):
+        for body in ('  oldpatchSuffix = "-1";\n',
+                     '  patchSuffixOld = "-1";\n',
+                     '  # patchSuffix = "-1";\n'):
+            with self.subTest(body=body):
+                result = self.suffixed(body)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("stable.nix", result.stderr)
+
+    def test_commented_suffix_does_not_hide_the_real_one(self):
+        result = self.suffixed('  # patchSuffix = "-1";\n'
+                               '  patchSuffix = "-79";\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44-79", "-")])
+
+    def test_suffix_of_another_name(self):
+        # Not the built-in name, and with a digit and underscores.
+        result = self.suffixed('  patchSuffix = "-1";\n'
+                               '  _rev_2 = "-b";\n', suffix="_rev_2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44-b", "-")])
+
+    def test_built_in_suffix(self):
+        # Without -s the script's own name applies. A template with
+        # none has nothing to check.
+        usage = run([SCRIPT, "-h"]).stdout.splitlines()
+        at = [i for i, l in enumerate(usage) if l.startswith("-s\t")][0]
+        line = usage[at + 1]
+        default = line[line.index("(default: ") + 10:-1]
+        if default == "none":
+            self.skipTest("no built-in suffix")
+        files = {PKG_DIR + "/stable.nix":
+                 expr("2.44", '  %s = "-79";\n' % default)}
+        self.repo.publish("master", self.repo.commit(files))
+        result = self.lookup("branch:master", exprs="stable.nix",
+                             suffix=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44-79", "-")])
+
+    def test_suffix_on_channel_and_branch_rows(self):
+        old = self.repo.commit({PKG_DIR + "/stable.nix":
+                                expr("2.44", '  patchSuffix = "-79";\n')})
+        new = self.repo.commit({PKG_DIR + "/stable.nix":
+                                expr("2.44", '  patchSuffix = "-80";\n')})
+        self.repo.publish("master", new)
+        self.channel("nixos-unstable", old)
+        self.repo.move_head_away()
+        result = self.lookup("branch:master", "nixos-unstable",
+                             exprs="stable.nix", suffix="patchSuffix")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("branch:master", "2.44-80", "-"),
+            ("nixos-unstable", "2.44-79", "-"),
+        ])
+
+    def test_suffix_of_each_of_two_expressions(self):
+        files = {PKG_DIR + "/stable.nix":
+                 expr("2.42", '  patchSuffix = "-103";\n'),
+                 PKG_DIR + "/mainline.nix":
+                 expr("2.44", '  patchSuffix = "-79";\n')}
+        self.repo.publish("master", self.repo.commit(files))
+        result = self.lookup("branch:master", suffix="patchSuffix")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.42-103", "2.44-79", "-")])
+
+    def test_suffix_is_not_carried_over_between_expressions(self):
+        files = {PKG_DIR + "/stable.nix":
+                 expr("2.42", '  patchSuffix = "-103";\n'),
+                 PKG_DIR + "/mainline.nix": expr("2.44")}
+        self.repo.publish("master", self.repo.commit(files))
+        result = self.lookup("branch:master", suffix="patchSuffix")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("mainline.nix", result.stderr)
+
+    def test_suffix_ahead_of_the_version(self):
+        files = {PKG_DIR + "/stable.nix":
+                 '{\n  patchSuffix = "-79";\n  version = "2.44";\n}\n'}
+        self.repo.publish("master", self.repo.commit(files))
+        result = self.lookup("branch:master", exprs="stable.nix",
+                             suffix="patchSuffix")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44-79", "-")])
+
+    def test_first_assignment_decides_the_suffix(self):
+        # A computed setting is not rescued by a literal further down.
+        result = self.suffixed('  patchSuffix = base.suffix;\n'
+                               '  inner = {\n'
+                               '    patchSuffix = "-q";\n'
+                               '  };\n')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("patchSuffix", result.stderr)
+
+    def test_backslashes_are_printed_as_written(self):
+        # dash's echo would turn \\d into \d and \n into a newline.
+        result = self.suffixed('  patchSuffix = "-a&b/c\\\\d\\n";\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44-a&b/c\\\\d\\n", "-")])
+
+    def test_suffix_cannot_be_the_version_itself(self):
+        result = self.suffixed("", suffix="version")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("Invalid suffix", result.stderr)
+
+    def test_built_in_suffix_leaves_attribute_expressions_alone(self):
+        # Only an -s given on the command line is refused with one.
+        self.repo.publish("master", self.repo.commit(
+            {PKG_DIR + "/default.nix":
+             '{\n  foo_3_5 = common {\n    version = "3.5.1";\n'
+             '  };\n}\n'}))
+        result = self.lookup("branch:master", suffix=None,
+                             exprs="default.nix:foo_3_5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "3.5.1", "-")])
+
+    def test_first_of_two_suffixes(self):
+        result = self.suffixed('  patchSuffix = "-79";\n'
+                               '  patchSuffix = "-80";\n')
+        self.assertEqual(rows(result.stdout),
+                         [("branch:master", "2.44-79", "-")])
+
+    def test_templated_or_computed_suffix_fails(self):
+        for body in ('  patchSuffix = "-${toString n}";\n',
+                     "  patchSuffix = base.suffix;\n",
+                     '  patchSuffix = "-" + toString n;\n',
+                     '  patchSuffix = "-79" + extra;\n',
+                     '  patchSuffix = if x then "-79" else "-80";\n',
+                     '  patchSuffix =\n    "-79";\n'):
+            with self.subTest(body=body):
+                result = self.suffixed(body)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("stable.nix", result.stderr)
+
+    def test_unsafe_suffix_names_are_refused(self):
+        for name in ("-x", "a b", "a.b", "a;b", "9a", "a/b", "a*"):
+            with self.subTest(name=name):
+                result = self.suffixed('  patchSuffix = "-79";\n',
+                                       suffix=name)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Invalid suffix", result.stderr)
+
+    def test_suffix_with_an_attribute_expression_is_refused(self):
+        files = {PKG_DIR + "/default.nix": attrs(("foo_3_5", "3.5.10"))}
+        self.repo.publish("master", self.repo.commit(files))
+        for exprs in ("default.nix:foo_3_5",
+                      "stable.nix default.nix:foo_3_5"):
+            with self.subTest(exprs=exprs):
+                result = self.lookup("branch:master",
+                                     suffix="patchSuffix", exprs=exprs)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("cannot be used with an attribute: "
+                              "default.nix:foo_3_5", result.stderr)
 
     def test_patch_ids_are_read_per_revision(self):
         # The backport is at the channel's revision only, in a

@@ -217,11 +217,9 @@ mails the summary.
   loudly rather than reporting a later release. The clone is fetched
   before each run of the agent, and the script is in the
   headless allowlist by its primary-checkout path.
-- **Two helpers do not print the whole identifier.**
+- **One helper does not print the whole identifier.**
   `scripts/pkgsrc-versions` prints `?` for `py-mercurial` (the name
-  depends on the Python version) and `scripts/openbsd-ports-versions`
-  leaves out `REVISION-main`. `CLAUDE.md` has the hand recipe for
-  each.
+  depends on the Python version). `CLAUDE.md` has the hand recipe.
 
 ## Social banner
 

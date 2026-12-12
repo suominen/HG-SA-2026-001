@@ -202,6 +202,24 @@ class FreebsdPortsVersionsTest(TempDirTest):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(rows(result.stdout)[0][2], "?")
 
+    def test_unresolvable_include_hides_a_readable_version(self):
+        # The Makefile's own version reads fine, but the include that
+        # cannot be followed may override it: still unknown.
+        for include in ('.include "${MASTERDIR}/Makefile.common"',
+                        '.include "../node22/Makefile.version"'):
+            with self.subTest(include=include):
+                self.publish_both({
+                    "www/node24/Makefile":
+                        "PORTNAME=\tnode\nDISTVERSION=\t24.22.1\n"
+                        "CATEGORIES=\twww\n\n" + include
+                        + "\n.include <bsd.port.mk>\n",
+                    "www/node22/Makefile.version":
+                        "DISTVERSION=\t22.23.4\n",
+                })
+                result = self.lookup(ports="www/node24")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(rows(result.stdout)[0][2], "?")
+
     def test_nested_include_is_not_followed(self):
         # One level deep: an include inside Makefile.version could set
         # the version behind the script's back, so it is unknown.
@@ -339,8 +357,9 @@ class FreebsdPortsVersionsTest(TempDirTest):
         self.assertEqual(result.stdout, "")
 
     def test_not_a_clone_fails(self):
-        result = run([SCRIPT, "-i", self.ids, "-r",
-                      os.path.join(self.tmp, "nowhere")])
+        result = run([SCRIPT, "-b", BRANCHES, "-i", self.ids,
+                      "-p", "archivers/foo",
+                      "-r", os.path.join(self.tmp, "nowhere")])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Not a git clone", result.stderr)
         self.assertEqual(result.stdout, "")

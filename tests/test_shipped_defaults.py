@@ -50,7 +50,7 @@ STALE = re.compile(r"^\S+: .* not fetched in the last 24 hours; "
 # so that what is tested stays what the headless run types.
 #
 # Add every other run the recipe makes that names a package, port,
-# branch, or expression of its own (-b, -c, -d, -e, -p): those names
+# branch, expression, or setting of its own (-b, -c, -d, -e, -p, -s): those names
 # are in the recipe alone, so no default covers them, e.g.
 #   "nixpkgs-versions": [[],
 #                        ["-d", "pkgs/a/dir", "-e", "a.nix b.nix"]],

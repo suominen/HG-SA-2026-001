@@ -992,11 +992,13 @@ from the package mirror and the CVS web instead.
 ```
 
 It reads `devel/mercurial` on `origin/master` and prints the version
-part of the package name, plus the tracked ids `patches/` names. **It
-leaves out this port's REVISION**: the port is a multi-package
-(`-main`, `-x11`) and sets `REVISION-main`, which the helper does not
-read. When the Makefile sets one, add it as `pN` (`7.2.4p0` for
-`REVISION-main = 0`); at seed, on 7.2.6, it sets none:
+part of the package name — with `pN` for a REVISION and `vN` for an
+EPOCH — plus the tracked ids `patches/` names. The port is a
+multi-package (`-main`, `-x11`), and the version is the `-main`
+subpackage's, `REVISION-main` included (`7.2.4p0` for
+`REVISION-main = 0`; at seed, on 7.2.6, the Makefile sets none):
+record it as printed. A `?` means the helper could not work the
+version out safely: read the Makefile, never record `?`:
 
 ```sh
 ~/src/HG-SA-2026-001/scripts/git-read -C ~/src/openbsd/ports show origin/master:devel/mercurial/Makefile

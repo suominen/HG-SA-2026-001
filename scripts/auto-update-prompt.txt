@@ -309,9 +309,10 @@ works without them.
 
         @HELPERS@/openbsd-ports-versions
 
-      Record the version it prints as Current version; it leaves out
-      the port's REVISION, so if the Makefile sets REVISION-main, add
-      it as `pN` (`7.2.6p0`):
+      Record the version it prints as Current version, verbatim: it
+      is the -main subpackage's, with its `pN` when the Makefile sets
+      REVISION-main (`7.2.6p0`). If it prints `?`, read the Makefile
+      yourself; never record `?`:
 
         @HELPERS@/git-read -C ~/src/openbsd/ports show origin/master:devel/mercurial/Makefile
 

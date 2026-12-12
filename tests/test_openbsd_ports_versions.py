@@ -27,6 +27,16 @@ NODE_PORT = ("COMMENT =\t\tV8 JavaScript runtime\n\n"
              "PKGNAME =\t\t${DISTNAME:S/v//g}\nEPOCH =\t\t\t0\n\n"
              ".include <bsd.port.mk>\n")
 
+# x11/dbus: the package is the -main subpackage, with a name, an EPOCH
+# and (on a release branch) a REVISION of its own.
+MULTI_PORT = ("COMMENT-main =\t\tmessage bus system\n\n"
+              "V =\t\t\t1.16.2\nDISTNAME =\t\tdbus-${V}\n"
+              "EPOCH-main =\t\t0\n\n"
+              "PKGNAME-main =\t\t${DISTNAME}\n"
+              "PKGNAME-suid =\t\tdbus-daemon-launch-helper-${V}\n\n"
+              "MULTI_PACKAGES =\t\t-main -suid\n\n"
+              ".include <bsd.port.mk>\n")
+
 PY_PORT = ("COMMENT =\t\tzstd bindings\n\nMODPY_DISTV=\t1.2.1\n"
            "DISTNAME=\tzstd-${MODPY_DISTV}\n"
            "PKGNAME=\tpy-zstd-${MODPY_DISTV}\n\n"
@@ -119,6 +129,85 @@ class OpenbsdPortsVersionsTest(TempDirTest):
         self.assertEqual(self.version(PY_PORT + "REVISION =\t2\nEPOCH =\t1\n"),
                          "1.2.1p2v1")
 
+    def test_multi_package_reads_main_subpackage(self):
+        # bsd.port.mk builds FULLPKGNAME-main from PKGNAME-main,
+        # REVISION-main and EPOCH-main.
+        head, tail = MULTI_PORT.split(".include")
+        for extra, want in (
+                ("", "1.16.2v0"),
+                ("REVISION-main =\t1\n", "1.16.2p1v0"),
+                ("REVISION-main ?=\t1\n", "1.16.2p1v0"),
+                # Another subpackage's variables are not the package's,
+                # nor are those of a longer name.
+                ("REVISION-suid =\t3\nEPOCH-suid =\t2\n", "1.16.2v0"),
+                ("REVISION-mainx =\t3\nEPOCH-mainx =\t2\n"
+                 "PKGNAME-mainx =\tfoo-9\n", "1.16.2v0"),
+                # A port-wide value fills in where -main has none.
+                ("REVISION =\t7\n", "1.16.2p7v0")):
+            with self.subTest(extra=extra):
+                self.assertEqual(
+                    self.version(head + extra + ".include" + tail), want)
+
+    def test_multi_package_falls_back_to_port_wide_values(self):
+        # REVISION-main ?= ${REVISION}, EPOCH-main ?= ${EPOCH} and
+        # PKGNAME-main ?= ${PKGNAME}.
+        base = ("DISTNAME =\tfoo-1.0\nPKGNAME =\tbar-2.0\n"
+                "MULTI_PACKAGES =\t-main -docs\n")
+        for text, want in (
+                (base, "2.0"),
+                (base + "REVISION =\t2\nEPOCH =\t1\n", "2.0p2v1"),
+                (base + "REVISION =\t2\nEPOCH =\t1\n"
+                 "REVISION-main =\t4\nEPOCH-main =\t3\n", "2.0p4v3"),
+                # Set but empty is not unset: ?= leaves it empty.
+                (base + "REVISION =\t2\nEPOCH =\t1\n"
+                 "REVISION-main =\nEPOCH-main =\n", "2.0"),
+                (base + "PKGNAME-main =\tbaz-3.0\n", "3.0"),
+                ("DISTNAME =\tfoo-1.0\nMULTI_PACKAGES =\t-main -docs\n",
+                 "1.0"),
+                ("PKGNAME-main =\tbaz-3.0\nMULTI_PACKAGES =\t-main\n",
+                 "3.0"),
+                ("GH_PROJECT =\tfoo\nGH_TAGNAME =\tv1.2.1\n"
+                 "REVISION-main =\t1\nMULTI_PACKAGES =\t-main -docs\n",
+                 "1.2.1p1"),
+                # -main need not come first.
+                ("DISTNAME =\tfoo-1.0\nREVISION-main =\t1\n"
+                 "MULTI_PACKAGES =\t-docs -main\n", "1.0p1"),
+                ("DISTNAME =\tfoo-1.0\nREVISION-main =\t1\n"
+                 "MULTI_PACKAGES =\t-docs\t-main # all\n", "1.0p1")):
+            with self.subTest(text=text):
+                self.assertEqual(self.version(text), want)
+
+    def test_subpackage_values_need_multi_packages(self):
+        # Without MULTI_PACKAGES -- unset, empty, or the `-` that
+        # bsd.port.mk defaults it to -- only the port-wide variables
+        # are read.
+        port = ("DISTNAME =\tfoo-1.0\nREVISION =\t1\n"
+                "REVISION-main =\t5\nEPOCH-main =\t0\n"
+                "PKGNAME-main =\tbar-2.0\n")
+        for multi in ("", "MULTI_PACKAGES =\n", "MULTI_PACKAGES =\t-\n"):
+            with self.subTest(multi=multi):
+                self.assertEqual(self.version(port + multi), "1.0p1")
+
+    def test_multi_package_unknown_shapes_print_question_mark(self):
+        for text in (
+                # No -main subpackage to report.
+                "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES =\t-lib -docs\n",
+                "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES =\t-mainx\n",
+                # A list this cannot evaluate.
+                "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES +=\t-main\n",
+                "DISTNAME =\tfoo-1.0\n.if ${MACHINE_ARCH} == amd64\n"
+                "MULTI_PACKAGES =\t-main -docs\n.endif\n",
+                MULTI_PORT + "REVISION-main =\t${R}\n",
+                MULTI_PORT + ".if ${MACHINE_ARCH} == amd64\n"
+                "EPOCH-main =\t1\n.endif\n",
+                MULTI_PORT + "PKGNAME-main =\t${DISTNAME:C/d//}\n",
+                # A FULLPKGNAME set outright replaces the name that
+                # would be built, a shape not modelled.
+                MULTI_PORT + "FULLPKGNAME-main =\tbar-2.0\n",
+                "DISTNAME =\tfoo-1.0\nFULLPKGNAME =\tbar-2.0\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.version(text), "?")
+
     def test_substitution_first_match_or_global(self):
         # :S/old/new/ replaces the first match, /g every match.
         base = "DISTNAME =\tfoo-v1.0v\n"
@@ -140,9 +229,19 @@ class OpenbsdPortsVersionsTest(TempDirTest):
         self.assertEqual(self.version("PKGNAME =\tfoo-bar\n"), "?")
 
     def test_github_tag_prefixes(self):
+        # Tags with no separator, or one other than "-", come out as
+        # "?" unless the prefix is stripped: after "-" the version is
+        # found either way.
         for tag, expected in (("v1.2.1", "1.2.1"), ("V1.2.1", "1.2.1"),
+                              ("v.1.2.1", "1.2.1"),
                               ("release-1.2.1", "1.2.1"),
-                              ("ver1.2.1", "1.2.1"), ("1.2.1", "1.2.1")):
+                              ("release1.2.1", "1.2.1"),
+                              ("Release_1.2.1", "1.2.1"),
+                              ("rel1.2.1", "1.2.1"),
+                              ("Rel.1.2.1", "1.2.1"),
+                              ("ver1.2.1", "1.2.1"),
+                              ("ver_1.2.1", "1.2.1"),
+                              ("1.2.1", "1.2.1")):
             with self.subTest(tag=tag):
                 self.assertEqual(
                     self.version("GH_PROJECT =\tfoo\nGH_TAGNAME =\t%s\n"
@@ -248,8 +347,9 @@ class OpenbsdPortsVersionsTest(TempDirTest):
         self.assertEqual(result.stdout, "")
 
     def test_not_a_clone_fails(self):
-        result = run([SCRIPT, "-i", self.ids, "-r",
-                      os.path.join(self.tmp, "nowhere")])
+        result = run([SCRIPT, "-b", BRANCHES, "-i", self.ids,
+                      "-p", "archivers/foo",
+                      "-r", os.path.join(self.tmp, "nowhere")])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Not a git clone", result.stderr)
         self.assertEqual(result.stdout, "")

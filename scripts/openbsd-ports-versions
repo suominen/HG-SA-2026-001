@@ -81,8 +81,13 @@ prints (\`pkg_info\`): the first \`-\`-separated part of PKGNAME that
 starts with a digit -- bsd.port.mk inserts \`pN\` for a REVISION and
 \`vN\` for an EPOCH right after it, both even at 0 -- or of DISTNAME
 when the port sets no PKGNAME, or of the GitHub tag (GH_TAGNAME
-without its v / ver / release prefix) when it sets neither. A name
-with further parts after the version (foo-1.2-gtk) prints \`?\`. Plain \${NAME} references and the one-substitution
+without its v / ver / release prefix) when it sets neither. For a
+port that sets MULTI_PACKAGES it is the -main subpackage's version:
+PKGNAME-main, REVISION-main and EPOCH-main where the Makefile sets
+them, the port-wide values otherwise; a list without -main prints
+\`?\`, as does a port that sets FULLPKGNAME itself. A name
+with further parts after the version (foo-1.2-gtk) prints \`?\`.
+Plain \${NAME} references and the one-substitution
 \${NAME:S/old/new/} and \${NAME:S/old/new/g} forms are expanded as
 make would; any other shape -- another modifier, a variable it cannot
 expand, an assignment inside a .if block -- prints \`?\`: read the
@@ -117,7 +122,8 @@ EOF
 # last assignment wins, as in make itself.  A ?= assignment only sets
 # a variable not already set above it.  An assignment this cannot
 # evaluate -- inside a .if or .for block, or a != or += -- prints
-# ${?}, which every caller reports as unknown.
+# ${?}, which every caller reports as unknown.  Only the first word
+# of the value is printed, unless ${3} is `words`: then all of them.
 makevar()
 {
     local mk var
@@ -125,7 +131,7 @@ makevar()
     var="${2}"
 
     printf '%s\n' "${mk}" |
-    awk -v var="${var}" '
+    awk -v var="${var}" -v words="${3:-}" '
 	/^\.[ \t]*(if|for)/ { depth++; next }
 	/^\.[ \t]*end(if|for)/ { if (depth > 0) depth--; next }
 	match($0, "^" var "[ \t]*[?:!+]?=") {
@@ -137,13 +143,25 @@ makevar()
 	    val = substr($0, RSTART + RLENGTH)
 	    sub(/^[ \t]*/, "", val)
 	    sub(/#.*/, "", val)
-	    sub(/[ \t].*/, "", val)
+	    if (words == "words")
+		sub(/[ \t]*$/, "", val)
+	    else
+		sub(/[ \t].*/, "", val)
 	    # := expands at assignment time, which last-wins cannot model.
 	    if (op == ":" && val ~ /\$/)
 		unknown = 1
 	    set = 1
 	}
 	END { print (unknown ? "${?}" : val) }'
+}
+
+# Succeed when the Makefile text ${1} assigns the variable ${2} at
+# all, even an empty value: `VAR =` is set, and a ?= default in
+# bsd.port.mk does not replace it.
+makeset()
+{
+    printf '%s\n' "${1}" |
+    grep -q -E "^${2}[[:blank:]]*[?:!+]?="
 }
 
 # Expand the plain ${NAME} references in ${1} from the Makefile text
@@ -263,9 +281,17 @@ expand_name()
 
 # Print the package version the Makefile text ${1} yields, ? when it
 # cannot be worked out, or nothing when it declares no name at all.
+#
+# A port that sets MULTI_PACKAGES builds several packages, and the
+# one reported is its -main subpackage.  bsd.port.mk gives each
+# subpackage a name, REVISION and EPOCH of its own, defaulting to the
+# port-wide ones (PKGNAME-main ?= ${PKGNAME}, REVISION-main ?=
+# ${REVISION}, EPOCH-main ?= ${EPOCH}), and reads none of the -main
+# variables when MULTI_PACKAGES is unset, empty, or `-`.  A list that
+# cannot be evaluated, or that does not name -main, prints ?.
 package_version()
 {
-    local mk pkgname distname tag project name rev epoch
+    local mk pkgname distname tag project name rev epoch multi
     mk="${1}"
 
     pkgname="$(makevar "${mk}" PKGNAME)"
@@ -274,6 +300,47 @@ package_version()
     project="$(makevar "${mk}" GH_PROJECT)"
     rev="$(makevar "${mk}" REVISION)"
     epoch="$(makevar "${mk}" EPOCH)"
+
+    multi="$(makevar "${mk}" MULTI_PACKAGES words | tr '\t' ' ')"
+    case " ${multi} " in
+    *'${?}'*)
+	echo '?'
+	return 0
+	;;
+    '  '|' - ')
+	;;
+    *' -main '*)
+	if makeset "${mk}" FULLPKGNAME-main
+	then
+	    echo '?'
+	    return 0
+	fi
+	if makeset "${mk}" PKGNAME-main
+	then
+	    pkgname="$(makevar "${mk}" PKGNAME-main)"
+	fi
+	if makeset "${mk}" REVISION-main
+	then
+	    rev="$(makevar "${mk}" REVISION-main)"
+	fi
+	if makeset "${mk}" EPOCH-main
+	then
+	    epoch="$(makevar "${mk}" EPOCH-main)"
+	fi
+	;;
+    *)
+	echo '?'
+	return 0
+	;;
+    esac
+
+    # A FULLPKGNAME the port sets itself replaces the name built
+    # below; none of it is modelled.
+    if makeset "${mk}" FULLPKGNAME
+    then
+	echo '?'
+	return 0
+    fi
 
     if [ -n "${pkgname}" ]
     then

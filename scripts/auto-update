@@ -615,9 +615,8 @@ stage_agent()
     # parsed query, not a grep that assumes createrepo_c's line
     # layout), alas-cve maps a
     # CVE to the Amazon Linux advisories that fix it (updateinfo.xml is
-    # not line-safe for grep) -- kernel-side lookups package mode does
-    # not need. A heredoc, not a single-quoted literal, so ${HELPERS}
-    # expands here: the outer settings heredoc would not re-expand it,
+    # not line-safe for grep). A heredoc, not a single-quoted literal,
+    # so ${HELPERS} expands here: the outer settings heredoc would not re-expand it,
     # and the rule would never match the path the rendered prompt hands
     # the agent.
     mode_tools="$(cat << EOF

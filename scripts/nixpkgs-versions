@@ -38,6 +38,12 @@ CHANNELS="${CHANNELS} nixos-26.05 nixos-26.05-small nixpkgs-unstable"
 PENDING=''
 PKG_DIR='pkgs/by-name/me/mercurial'
 EXPRS='package.nix'
+# A second quoted setting of a file expression, appended to its
+# version, for a package nixpkgs names for both: glibc is a release
+# plus its release branch up to some commit (version "2.44" and
+# patchSuffix "-79" make glibc 2.44-79). Empty for none, which is
+# right for nearly every package.
+SUFFIX=''
 IDS="${0%/*}/tracked-ids"
 CHANNEL_URL_DEFAULT="${CHANNEL_URL}"
 CURL_OPTS='--connect-timeout 15 --max-time 60 --retry 2'
@@ -126,7 +132,7 @@ usage()
 {
     cat <<EOF
 Usage:	${PROG} [-h] [-c url] [-d dir] [-e exprs] [-i file] [-p names]
-	[-r repo] [channel ...]
+	[-r repo] [-s name] [channel ...]
 
 Print one tab-separated line per tracked channel:
 
@@ -150,6 +156,16 @@ attributes the development branch has dropped, so that is an answer.
 The file itself missing is still an error, and so is a file that
 defines none of the attributes tracked in it, which means the
 definitions have moved.
+
+With a suffix name (-s), a file expression's version is followed by
+the value of that setting in the same file, the first
+\`<name> = "...";\` there: nixpkgs writes a release patched up to a
+later commit as a version and a suffix (\`2.44\` and \`-79\`), and the
+column is then \`2.44-79\`. The setting missing, or not a plain quoted
+string, is an error like an unreadable version; an empty one adds
+nothing. Only the first assignment of the name is read. A
+<file>:<attribute> expression has no suffix: giving -s with one is
+refused, and the built-in name does not apply to it.
 
 The last column lists the tracked advisory ids (one per line in the
 ids file, default: tracked-ids next to this script) named anywhere in
@@ -195,6 +211,8 @@ Options:
 -i	File listing the tracked ids (default: ${IDS})
 -p	Names that may be absent (default: ${PENDING:-none})
 -r	Path to the local nixpkgs clone (default: ${NIXPKGS})
+-s	Setting appended to a file expression's version; empty for
+	none (default: ${SUFFIX:-none})
 EOF
 }
 
@@ -218,7 +236,7 @@ EOF
 # supported (nixpkgs is formatted with spaces).
 pinned_version()
 {
-    local rev file attr
+    local rev file attr version suffix
     rev="${1}"
     file="${2%%:*}"
     attr=
@@ -234,9 +252,30 @@ pinned_version()
 
     if [ -z "${attr}" ]
     then
-	sed -n 's/^[ 	]*version[ 	]*=[ 	]*"\([^"]*\)".*/\1/p' \
+	version="$(sed -n \
+	    's/^[ 	]*version[ 	]*=[ 	]*"\([^"]*\)".*/\1/p' \
 	    "${tmp}/expr" |
-	sed -n 1p
+	    sed -n 1p)"
+	if [ -z "${SUFFIX}" ] || [ -z "${version}" ]
+	then
+	    printf '%s\n' "${version}"
+	    return 0
+	fi
+	# The marker tells a setting that is there and empty from one
+	# that is missing: without the setting nothing is printed, and
+	# the caller fails on the empty version. The closing quote must
+	# end the value (`"-79";`): `"-" + n` is computed, not read.
+	# The first assignment decides, so that a literal further down
+	# does not stand in for a computed one.
+	suffix="$(sed -n \
+	    "/^[ 	]*${SUFFIX}[ 	]*=/{
+		s/^[ 	]*${SUFFIX}[ 	]*=[ 	]*\"\\([^\"]*\\)\"[ 	]*;.*/=\\1/p
+		q
+	    }" "${tmp}/expr")"
+	if [ -n "${suffix}" ]
+	then
+	    printf '%s\n' "${version}${suffix#=}"
+	fi
 	return 0
     fi
 
@@ -384,7 +423,8 @@ empty_row()
     printf '%s\t%s\n' "${line}" "${2}"
 }
 
-while getopts c:d:e:hi:p:r: opt
+suffix_given=
+while getopts c:d:e:hi:p:r:s: opt
 do
     case "${opt}" in
     c)  CHANNEL_URL="${OPTARG}";;
@@ -394,6 +434,7 @@ do
     i)  IDS="${OPTARG}";;
     p)  PENDING="${OPTARG}";;
     r)  NIXPKGS="${OPTARG}";;
+    s)  SUFFIX="${OPTARG}"; suffix_given=1;;
     *)  usage 1>&2; exit 2;;
     esac
 done
@@ -412,11 +453,22 @@ die 'git is required'
 
 check_base_url "${CHANNEL_URL}" "${CHANNEL_URL_DEFAULT}"
 check_name directory "${PKG_DIR}" '/'
+# The suffix name reaches a sed program: a plain identifier only.
+case "${SUFFIX}" in
+'')
+    ;;
+[!A-Za-z_]*|*[!A-Za-z0-9_]*|version)
+    die "Invalid suffix: ${SUFFIX}"
+    ;;
+esac
 for v in ${EXPRS}
 do
     check_name expression "${v%%:*}" '/'
     case "${v}" in
     *:*)
+	# The built-in suffix simply does not apply to one.
+	[ -z "${SUFFIX}" ] || [ -z "${suffix_given}" ] ||
+	die "A suffix (-s) cannot be used with an attribute: ${v}"
 	# An attribute name reaches an awk variable: a plain
 	# identifier only.
 	case "${v#*:}" in
@@ -556,7 +608,13 @@ do
 	# An interpolated "${major}.${minor}" is not a version either.
 	case "${version}" in
 	''|*'${'*)
-	    die "Cannot read the version pinned by ${file} at ${channel}"
+	    case "${SUFFIX}:${file}" in
+	    :*|*:*:*)
+		die "Cannot read the version pinned by ${file} at ${channel}"
+		;;
+	    esac
+	    die "Cannot read the version pinned by ${file} at ${channel}," \
+		"or its ${SUFFIX} setting (-s)"
 	    ;;
 	esac
 	line="${line}	${version}"
