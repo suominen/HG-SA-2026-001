@@ -3,7 +3,7 @@ title: "HG-SA-2026-001 — Mercurial 7.2.6 security release (4 advisories)"
 description: "Mercurial code execution through hg archive, parallel updates, and .hgsub (HG-SA-2026-001 to HG-SA-2026-004), fixed in Mercurial 7.2.6 — upstream Mercurial, Debian, FreeBSD ports, NixOS, OpenBSD ports, and pkgsrc patch status tracker"
 layout: "single"
 date: 2026-12-03
-lastmod: 2026-12-13
+lastmod: 2026-12-15
 cover:
   image: "hg-sa-2026-001-tracker.png"
   alt: "HG-SA-2026-001 — Mercurial 7.2.6 security release tracker"
@@ -98,7 +98,7 @@ became available.
 | Distribution | Release | Current version | First fixed | Fixed since | Status |
 |---|---|---|---|---|---|
 | Mercurial | 7.2 series | `7.2.6` | `7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
-| Debian | sid (unstable) | `7.2.6-1` | `7.2.6-1` | 2026-12-03 | :white_check_mark: Fixed |
+| Debian | sid (unstable) | `7.2.6-2` | `7.2.6-1` | 2026-12-03 | :white_check_mark: Fixed |
 | Debian | forky (testing) | `7.2.5-1` | — | — | :x: Vulnerable |
 | Debian | 13 (trixie) | `7.0.1-2+deb13u2` | `7.0.1-2+deb13u2` | 2026-12-03 | :white_check_mark: Fixed — DSA-6679-1 |
 | Debian | 12 (bookworm) | `6.3.2-1+deb12u1` | — | — | :x: Vulnerable |
