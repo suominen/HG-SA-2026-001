@@ -99,7 +99,7 @@ became available.
 |---|---|---|---|---|---|
 | Mercurial | 7.2 series | `7.2.6` | `7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
 | Debian | sid (unstable) | `7.2.6-2` | `7.2.6-1` | 2026-12-03 | :white_check_mark: Fixed |
-| Debian | forky (testing) | `7.2.5-1` | — | — | :warning: Staged — 7.2.6-2 in sid, pending testing migration |
+| Debian | forky (testing) | `7.2.6-2` | `7.2.6-2` | 2026-12-16 | :white_check_mark: Fixed |
 | Debian | 13 (trixie) | `7.0.1-2+deb13u2` | `7.0.1-2+deb13u2` | 2026-12-03 | :white_check_mark: Fixed — DSA-6679-1 |
 | Debian | 12 (bookworm) | `6.3.2-1+deb12u1` | — | — | :x: Vulnerable |
 | FreeBSD ports | `main` | `7.2.6` | `7.2.6` | 2026-12-06 | :white_check_mark: Fixed |
@@ -149,9 +149,8 @@ them under temporary names on the `mercurial` source package's page.
 - **trixie** was fixed by [DSA-6679-1][dsa-6679], which backports the
   fixes for HG-SA-2026-001, HG-SA-2026-003, and HG-SA-2026-004 onto
   7.0.1. HG-SA-2026-002 does not affect 7.0.
-- **sid** is fixed; **forky** is staged — the security tracker
-  already lists it fixed at the same build as sid, pending the
-  usual testing migration.
+- **sid** and **forky** are both fixed: forky's build has completed
+  the usual unstable-to-testing migration and now matches sid.
 - **bookworm** is on the 6.3 series, which only a security upload
   with backported patches can fix.
 
@@ -373,9 +372,9 @@ reproduced. Most readers never need it.
     `debian-security` archive on 2026-12-03.
   - 7.2.6-1 reached the unstable archive on 2026-12-03, per
     snapshot.debian.org's `debian`-archive `first_seen`.
-  - All four entries list `forky` fixed together with `sid`, ahead
-    of what `scripts/debian-versions` shows in forky's own archive —
-    the source of forky's Staged status.
+  - `forky`'s build (`7.2.6-2`) migrated to testing within
+    2026-12-16 UTC, per bisection of snapshot.debian.org's testing
+    `Sources` index — that row's *Fixed since*.
   - bookworm is fixed under the HG-SA-2026-002 entry (6.3 predates
     the bug) and vulnerable under the other three.
 - **FreeBSD ports** (local clone, `scripts/freebsd-ports-versions`):
