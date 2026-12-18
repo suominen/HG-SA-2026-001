@@ -60,13 +60,15 @@ RUNS = {
     "pkgsrc-versions": [[]],
     "freebsd-ports-versions": [[]],
     "openbsd-ports-versions": [[]],
-    "base-import-versions": [["netbsd"], ["freebsd"]],
+    "base-import-versions": [["netbsd"], ["freebsd"], ["openbsd"]],
     "debian-versions": [[]],
     "nixpkgs-versions": [[]],
 }
 
-# Branches listed ahead of their cut, which print `absent` rows on
-# purpose: e.g. {"origin/pkgsrc-2027Q1"}.  Empty it once they exist.
+# What prints `absent` rows on purpose: a branch listed ahead of its
+# cut, e.g. "origin/pkgsrc-2027Q1", until it exists; and a port that a
+# branch has dropped or never had, as a (branch, port) pair, e.g.
+# ("origin/main", "lang/php82").
 ALLOW_ABSENT = set()
 
 # The environment of a headless run, as far as the helpers go: the
@@ -181,9 +183,10 @@ class CloneDefaults(unittest.TestCase):
 
     def assert_branches_exist(self, found):
         for row in found:
-            if row[-1] == "absent" and row[0] not in ALLOW_ABSENT:
-                self.fail("%s is not in the clone: a misspelt default, "
-                          "or a branch for ALLOW_ABSENT" % row[0])
+            if row[-1] == "absent" and not ALLOW_ABSENT & {row[0], row[:2]}:
+                self.fail("%s on %s is not in the clone: a misspelt "
+                          "default, or an entry for ALLOW_ABSENT"
+                          % (row[1], row[0]))
 
     def test_pkgsrc_versions(self):
         shipped("pkgsrc-versions")
@@ -206,15 +209,16 @@ class CloneDefaults(unittest.TestCase):
         clone("openbsd/ports")
         for args in runs("openbsd-ports-versions"):
             with self.subTest(args=args):
-                self.lookup("openbsd-ports-versions", args)
+                self.assert_branches_exist(
+                    self.lookup("openbsd-ports-versions", args))
 
     def test_base_import_versions(self):
         path = shipped("base-import-versions")
         ran = 0
         for args in runs("base-import-versions"):
-            # The system is the last argument.  A tracker with rows
-            # for one system only sets the other one's branch list
-            # to `-` and never runs it.
+            # The system is the last argument.  A tracker without
+            # rows for a system sets that system's branch list to
+            # `-` and never runs it.
             system = args[-1]
             if re.search(r"^%s_BRANCHES='-'$" % system.upper(),
                          text(path), re.MULTILINE):

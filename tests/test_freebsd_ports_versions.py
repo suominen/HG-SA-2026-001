@@ -8,8 +8,8 @@ the port's directory on that branch.
 
 import os
 
-from helpers import (FixtureRepo, TempDirTest, planted_repo, replaced_repo,
-                     rows, run, script)
+from helpers import (GIT_ENV, FixtureRepo, TempDirTest, planted_repo,
+                     replaced_repo, rows, run, script)
 
 SCRIPT = script("freebsd-ports-versions")
 
@@ -42,11 +42,12 @@ class FreebsdPortsVersionsTest(TempDirTest):
             f.write(IDS)
 
     def lookup(self, *args, ports="archivers/foo", branches=BRANCHES,
-               fetched=0):
+               fetched=0, env=GIT_ENV):
         if fetched is not None:
             self.repo.fetched(days_ago=fetched)
         return run([SCRIPT, "-b", branches, "-i", self.ids,
-                    "-p", ports, "-r", self.repo.path] + list(args))
+                    "-p", ports, "-r", self.repo.path] + list(args),
+                   env=env)
 
     def publish_both(self, files):
         sha = self.repo.commit(files)
@@ -158,14 +159,30 @@ class FreebsdPortsVersionsTest(TempDirTest):
                          extra="DISTVERSION=\t1.2.1\n"),
             "1.2.1")
 
+    def test_distversion_is_rewritten_as_bsd_port_mk_does(self):
+        # PORTVERSION=${DISTVERSION:tl:C/([a-z])[a-z]+/\1/g
+        #   :C/([0-9])([a-z])/\1.\2/g:C/:(.)/\1/g:C/[^a-z0-9+]+/./g}
+        for distversion, want in (
+                ("8.6.0RC3", "8.6.0.r3"),
+                ("8.6.0alpha1", "8.6.0.a1"),
+                ("8.6.0beta12", "8.6.0.b12"),
+                ("1.0-rc1", "1.0.r1"),
+                ("1.0_2", "1.0.2"),
+                ("1.0b2", "1.0.b2")):
+            with self.subTest(distversion=distversion):
+                self.assertEqual(self.version(distversion=distversion), want)
+        self.assertEqual(
+            self.version(distversion="8.6.0RC3", portrevision="1"),
+            "8.6.0.r3_1")
+
+    def test_portversion_is_not_rewritten(self):
+        self.assertEqual(self.version(portversion="1.0rc1"), "1.0rc1")
+
     def test_unknown_shapes_print_question_mark(self):
         for kwargs in (
-                {"distversion": "1.0-rc1"},
-                # bsd.port.mk rewrites a letter-bearing DISTVERSION
-                # (1.0rc1 -> 1.0.r1); not modelled, so unknown.
-                {"distversion": "1.0rc1"},
-                {"distversion": "1.0b2"},
                 {"distversion": "abc"},
+                {"distversion": "1.0:2"},
+                {"distversion": "1.0+git2"},
                 {"portversion": "${UNSET_VARIABLE}"},
                 {"distversion": "1.2.1", "portrevision": "${REV}"},
                 {"distversion": "1.2.1",
@@ -320,6 +337,85 @@ class FreebsdPortsVersionsTest(TempDirTest):
         # Checked before any row prints: no partial listing.
         self.assertEqual(result.stdout, "")
 
+    def test_newest_quarterly_branch_decides(self):
+        # The real clone has every quarterly branch since 2014Q1.
+        self.repo.publish("main", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")}))
+        old = self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.0")})
+        for name in ("2026Q2", "2026Q3", "2027Q1"):
+            self.repo.publish(name, old)
+        self.repo.move_head_away()
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("2027Q1", result.stderr)
+        result = self.lookup(branches="origin/2027Q2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/2027Q2", "archivers/foo", "-", "absent")])
+
+    def test_id_in_a_sibling_port_does_not_count(self):
+        # lang/php85-extensions sits beside lang/php85.
+        self.publish_both({
+            "archivers/foo/Makefile": makefile(distversion="1.2.1"),
+            "archivers/foo-extensions/files/patch-a":
+                "Fix CVE-2026-91765.\n"})
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout)[0][3], "-")
+
+    def test_assignments_it_cannot_evaluate_are_unknown(self):
+        for extra in ("PORTREVISION+=\t1\n",
+                      "R=\t1\nPORTREVISION:=\t${R}\n",
+                      ".for i in 1 2\nPORTREVISION=\t${i}\n.endfor\n",
+                      # Expands to itself for ever.
+                      "V=\t${V}\nPORTREVISION=\t${V}\n"):
+            with self.subTest(extra=extra):
+                self.assertEqual(
+                    self.version(distversion="1.2.1", extra=extra), "?")
+
+    def test_default_assignment_yields_to_an_earlier_one(self):
+        self.assertEqual(
+            self.version(distversion="1.2.1", portrevision="2",
+                         extra="PORTREVISION?=\t1\n"), "1.2.1_2")
+        self.assertEqual(
+            self.version(distversion="1.2.1",
+                         extra="PORTREVISION?=\t1 # rebuild\n"), "1.2.1_1")
+
+    def test_every_letter_group_is_rewritten(self):
+        for distversion, want in (("1.0alpha2beta3", "1.0.a2.b3"),
+                                  ("1.0-_1", "1.0.1")):
+            with self.subTest(distversion=distversion):
+                self.assertEqual(self.version(distversion=distversion),
+                                 want)
+
+    def test_unreadable_include_fails(self):
+        sha = self.publish_both({
+            "www/node24/Makefile": self.node_makefile(
+                '.include "Makefile.version"'),
+            "www/node24/Makefile.version": "NODEJS_PORTVERSION=\t24.22.1\n",
+        })
+        self.repo.drop_blob(sha, "www/node24/Makefile.version")
+        result = self.lookup(ports="www/node24")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Makefile.version", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_temporary_files_are_removed(self):
+        # After a good run and after one that dies with files written.
+        sha = self.publish_both({
+            "archivers/foo/Makefile": makefile(distversion="1.2.1"),
+            "archivers/foo/files/patch-a": "Build fix.\n",
+        })
+        tmpdir = os.path.join(self.tmp, "tmpdir")
+        os.mkdir(tmpdir)
+        env = dict(GIT_ENV, TMPDIR=tmpdir)
+        self.assertEqual(self.lookup(env=env).returncode, 0)
+        self.assertEqual(os.listdir(tmpdir), [])
+        self.repo.drop_blob(sha, "archivers/foo/files/patch-a")
+        self.assertNotEqual(self.lookup(env=env).returncode, 0)
+        self.assertEqual(os.listdir(tmpdir), [])
+
     def test_misspelt_branch_fails(self):
         self.publish_both({"archivers/foo/Makefile": makefile(distversion="1.2.1")})
         result = self.lookup(branches="origin/main origin/2026q4")
@@ -335,6 +431,41 @@ class FreebsdPortsVersionsTest(TempDirTest):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("origin/main", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_port_gone_from_a_branch_is_absent(self):
+        # PHP branches are removed at their end of life; the other
+        # ports' rows must still print.
+        self.repo.publish("main", self.repo.commit({
+            "archivers/bar/Makefile": makefile("bar", "1.2.1")}))
+        self.repo.publish("2026Q4", self.repo.commit({
+            "archivers/foo/Makefile": makefile(distversion="1.2.1")}))
+        self.repo.move_head_away()
+        result = self.lookup(ports="archivers/foo archivers/bar")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/main", "archivers/foo", "-", "absent"),
+            ("origin/main", "archivers/bar", "1.2.1", "-"),
+            ("origin/2026Q4", "archivers/foo", "1.2.1", "-"),
+            ("origin/2026Q4", "archivers/bar", "1.2.1", "-")])
+
+    def test_unreadable_tree_is_not_absent(self):
+        sha = self.publish_both({"archivers/foo/Makefile": makefile(distversion="1.2.1"),
+                           "archivers/bar/Makefile": makefile("bar", "2.0")})
+        self.repo.drop_blob(sha, "archivers/foo")
+        result = self.lookup(ports="archivers/bar archivers/foo")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot list archivers/foo", result.stderr)
+        self.assertNotIn("absent", result.stdout)
+
+    def test_empty_lists_fail(self):
+        for kwargs in ({"branches": ""}, {"branches": " "},
+                       {"branches": " \t "}, {"ports": ""},
+                       {"ports": " "}, {"ports": " \t "}):
+            with self.subTest(**kwargs):
+                result = self.lookup(**kwargs)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("to read", result.stderr)
 
     def test_missing_port_fails(self):
         self.publish_both({"archivers/bar/Makefile": makefile("bar", "2.0")})

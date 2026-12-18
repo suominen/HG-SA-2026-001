@@ -22,5 +22,6 @@
 ~/src/netbsd/pkgsrc
 #~/src/netbsd/src
 #~/src/freebsd/src
+#~/src/openbsd/src
 ~/src/freebsd/ports
 ~/src/openbsd/ports

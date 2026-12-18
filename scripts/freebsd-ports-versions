@@ -84,8 +84,10 @@ by name (www/node24 keeps its version in Makefile.version), inlined
 in place one level deep; the framework's <bsd.port*.mk> includes are
 not read. A version this script cannot work out safely -- a variable
 it cannot expand, an assignment inside a .if block, a DISTVERSION
-whose shape the ports framework would rewrite -- prints \`?\`:
-read the Makefile yourself. \`?\` never means "not packaged".
+with characters other than letters, digits, \`.\`, \`-\` and \`_\` --
+prints \`?\`: read the Makefile yourself. \`?\` never means "not
+packaged". A DISTVERSION with letters is rewritten as the ports
+framework does (8.6.0RC3 gives 8.6.0.r3).
 
 PORTREVISION bumps for many reasons besides security patches, so the
 last column separately lists the tracked advisory ids (one per line
@@ -96,10 +98,11 @@ files/, in a file name or a file body -- or \`-\` when none is.
 A tracked quarterly branch the clone does not have yet -- one FreeBSD
 has not cut -- prints \`-\` for the version and \`absent\` in the last
 column instead of failing, so the row can exist ahead of the branch.
-A missing origin/main, or a port missing from a branch that exists,
-is an error: the clone is not what it should be. A clone not fetched
-in the last 24 hours draws a warning, since every row may then be
-stale.
+A port the branch does not carry prints the same. A missing
+origin/main, a branch with none of the ports, or a port that is listed
+but cannot be read is an error: the clone is not what it should be. A
+clone not fetched in the last 24 hours draws a warning, since every
+row may then be stale.
 
 The clone is read through its origin/... refs and is never fetched
 here; refresh it yourself; a scheduled run has it fetched first.
@@ -275,16 +278,23 @@ package_version()
 
     if [ -z "${portversion}" ]
     then
-	# bsd.port.mk rewrites any DISTVERSION with letters or dashes
-	# into a PORTVERSION (1.0rc1 -> 1.0.r1) by rules not modelled
-	# here; only a plain dotted number passes through unchanged.
+	# Anything but a number with the usual separators and letters
+	# (a : or a + means something to the rewrite) is unknown.
 	case "${distversion}" in
-	*[!0-9.]*)
+	[!0-9]*|*[!0-9A-Za-z._-]*)
 	    echo '?'
 	    return 0
 	    ;;
 	esac
-	portversion="${distversion}"
+	# bsd.port.mk derives PORTVERSION from DISTVERSION: lower case,
+	# each word of letters cut to its first, a dot between a digit
+	# and a letter, and a dot for every run of other characters
+	# (8.6.0RC3 -> 8.6.0.r3).
+	portversion="$(printf '%s\n' "${distversion}" |
+	    tr '[:upper:]' '[:lower:]' |
+	    sed -e 's/\([a-z]\)[a-z][a-z]*/\1/g' \
+		-e 's/\([0-9]\)\([a-z]\)/\1.\2/g' \
+		-e 's/[^a-z0-9][^a-z0-9]*/./g')"
     fi
 
     case "${portversion}" in
@@ -347,6 +357,32 @@ port_ids()
     echo "${found:--}"
 }
 
+# Does branch ${1} list port ${2}?  A tree that cannot be read is an
+# error, never "not there".
+have_port()
+{
+    local listed
+    listed="$(ports_git ls-tree --name-only "${1}" "${2}/Makefile" \
+	2> "${tmp}/errors")" ||
+    die "Cannot list ${2} on ${1}:" "$(sed -n 1p "${tmp}/errors")"
+    [ -n "${listed}" ]
+}
+
+# A branch may have dropped a tracked port (a PHP branch at its end of
+# life), but never all of them: then the names or the clone are wrong.
+check_ports()
+{
+    local port
+    for port in ${PORTS}
+    do
+	if have_port "${1}" "${port}"
+	then
+	    return 0
+	fi
+    done
+    die "None of the tracked ports on ${1}: ${PORTS}"
+}
+
 while getopts b:hi:p:r: opt
 do
     case "${opt}" in
@@ -368,6 +404,12 @@ fi
 
 command -v git > /dev/null ||
 die 'git is required'
+
+# An empty list would print nothing and exit 0, like a good run.
+[ -n "$(echo ${BRANCHES})" ] ||
+die 'No branches to read'
+[ -n "$(echo ${PORTS})" ] ||
+die 'No ports to read'
 
 for v in ${BRANCHES}
 do
@@ -417,8 +459,12 @@ die "No ids in ${IDS}"
 # wrong.
 for branch in ${BRANCHES}
 do
-    ports_git rev-parse --verify --quiet "${branch}^{commit}" > /dev/null &&
-    continue
+    if ports_git rev-parse --verify --quiet \
+	"${branch}^{commit}" > /dev/null
+    then
+	check_ports "${branch}"
+	continue
+    fi
     case "${branch}" in
     origin/[0-9][0-9][0-9][0-9]Q[1-4])
 	;;
@@ -448,6 +494,12 @@ do
 
     for port in ${PORTS}
     do
+	if ! have_port "${branch}" "${port}"
+	then
+	    printf '%s\t%s\t-\tabsent\n' "${branch}" "${port}"
+	    continue
+	fi
+
 	# Assign in two steps: a die inside read_makefile's substitution
 	# would otherwise only end the subshell.
 	read_makefile "${branch}" "${port}" > "${tmp}/mk"

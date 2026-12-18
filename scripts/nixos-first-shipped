@@ -96,8 +96,8 @@ channel_prefix()
     case "${channel}" in
     nixpkgs-unstable)
 	# The only channel published at the top of the nixpkgs
-	# prefix; every other nixpkgs-* channel (the -darwin ones)
-	# has a prefix of its own.
+	# prefix; every other nixpkgs-* channel (nixpkgs-26.11, the
+	# -darwin ones) has a prefix of its own.
 	echo 'nixpkgs/'
 	;;
     nixpkgs-*)

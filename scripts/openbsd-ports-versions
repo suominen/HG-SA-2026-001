@@ -89,10 +89,15 @@ them, the port-wide values otherwise; a list without -main prints
 with further parts after the version (foo-1.2-gtk) prints \`?\`.
 Plain \${NAME} references and the one-substitution
 \${NAME:S/old/new/} and \${NAME:S/old/new/g} forms are expanded as
-make would; any other shape -- another modifier, a variable it cannot
-expand, an assignment inside a .if block -- prints \`?\`: read the
-Makefile yourself. \`?\` never means "not packaged". The name's
-flavor or python prefix (py3-) is not part of what is printed.
+make would, and so is the lower-casing \${NAME:L}; any other shape --
+another modifier, a variable it cannot expand, an assignment inside a
+.if block -- prints \`?\`: read the Makefile yourself. \`?\` never
+means "not packaged". The name's flavor or python prefix (py3-) is not
+part of what is printed. The port's Makefile is read together with the
+Makefile.inc of the directory above it, where there is one, at the
+point bsd.port.mk or bsd.port.arch.mk includes it. Any other file that
+either of them includes is not read: check a port that sets its version
+in one by hand.
 
 REVISION bumps for many reasons besides security patches, so the
 last column separately lists the tracked advisory ids (one per line
@@ -102,9 +107,11 @@ port's patches/ directory names, in a file name or a patch body, or
 
 A branch the clone does not have is an error: the GitHub mirror
 carries only master, so the tracked branches are known in advance. A
-port missing from a branch, or a Makefile without a version, is an
-error too -- never read as "not packaged". A clone not fetched in the
-last 24 hours draws a warning, since every row may then be stale.
+port the branch does not carry prints \`-\` for the version and
+\`absent\` in the last column. A branch with none of the ports, a port
+that is listed but cannot be read, or a Makefile without a version is
+an error. A clone not fetched in the last 24 hours draws a warning,
+since every row may then be stale.
 
 The clone is read through its origin/... refs and is never fetched
 here; refresh it yourself; a scheduled run has it fetched first.
@@ -123,7 +130,8 @@ EOF
 # a variable not already set above it.  An assignment this cannot
 # evaluate -- inside a .if or .for block, or a != or += -- prints
 # ${?}, which every caller reports as unknown.  Only the first word
-# of the value is printed, unless ${3} is `words`: then all of them.
+# of the value is printed, unless ${3} is `words`: then all of them,
+# and a += adds its words to those before it.
 makevar()
 {
     local mk var
@@ -136,16 +144,19 @@ makevar()
 	/^\.[ \t]*end(if|for)/ { if (depth > 0) depth--; next }
 	match($0, "^" var "[ \t]*[?:!+]?=") {
 	    op = substr($0, RSTART + RLENGTH - 2, 1)
-	    if (depth > 0 || op == "!" || op == "+")
+	    if (depth > 0 || op == "!" ||
+		(op == "+" && words != "words"))
 		unknown = 1
 	    if (op == "?" && set)
 		next
+	    old = (op == "+") ? val " " : ""
 	    val = substr($0, RSTART + RLENGTH)
 	    sub(/^[ \t]*/, "", val)
 	    sub(/#.*/, "", val)
-	    if (words == "words")
+	    if (words == "words") {
 		sub(/[ \t]*$/, "", val)
-	    else
+		val = old val
+	    } else
 		sub(/[ \t].*/, "", val)
 	    # := expands at assignment time, which last-wins cannot model.
 	    if (op == ":" && val ~ /\$/)
@@ -164,11 +175,12 @@ makeset()
     grep -q -E "^${2}[[:blank:]]*[?:!+]?="
 }
 
-# Expand the plain ${NAME} references in ${1} from the Makefile text
-# in ${2}, innermost-last, as make would.  A reference to an unset
-# variable, or one with modifiers, is left in place for the caller to
-# report as unknown; the pass limit stops a self-referencing variable
-# from looping.
+# Expand the plain ${NAME} references in ${1}, and the lower-casing
+# ${NAME:L}, from the Makefile text in ${2}, innermost-last, as make
+# would.  ${3} is passed on to makevar.  A reference to an unset
+# variable, or one with other modifiers, is left in place for the
+# caller to report as unknown; the pass limit stops a self-referencing
+# variable from looping.
 expand_vars()
 {
     local val mk name ref sub pass
@@ -180,11 +192,30 @@ expand_vars()
     do
 	pass=$((pass + 1))
 	name="$(printf '%s\n' "${val}" |
-	    sed -n 's/^[^$]*\${\([A-Za-z0-9_][A-Za-z0-9_]*\)}.*/\1/p')"
+	    sed -n \
+		-e 's/^[^$]*\${\([A-Za-z0-9_][A-Za-z0-9_]*\)}.*/\1/p' \
+		-e 's/^[^$]*\${\([A-Za-z0-9_][A-Za-z0-9_]*:L\)}.*/\1/p')"
 	[ -n "${name}" ] || break
-	sub="$(makevar "${mk}" "${name}")"
+	sub="$(makevar "${mk}" "${name%:L}" "${3:-}")"
 	[ -n "${sub}" ] || break
 	ref="\${${name}}"
+	case "${name}" in
+	*:L)
+	    # What the value itself refers to needs lowering too: hand
+	    # the :L on to its plain references.
+	    sub="$(printf '%s\n' "${sub}" | awk '{
+		out = ""
+		while (match($0, /[$][{][^}]*[}]/)) {
+		    ref = substr($0, RSTART, RLENGTH)
+		    if (ref ~ /^[$][{][A-Za-z0-9_]+[}]$/)
+			ref = substr(ref, 1, RLENGTH - 1) ":L}"
+		    out = out tolower(substr($0, 1, RSTART - 1)) ref
+		    $0 = substr($0, RSTART + RLENGTH)
+		}
+		print out tolower($0)
+	    }')"
+	    ;;
+	esac
 	val="${val%%"${ref}"*}${sub}${val#*"${ref}"}"
     done
 
@@ -301,15 +332,13 @@ package_version()
     rev="$(makevar "${mk}" REVISION)"
     epoch="$(makevar "${mk}" EPOCH)"
 
-    multi="$(makevar "${mk}" MULTI_PACKAGES words | tr '\t' ' ')"
+    multi="$(makevar "${mk}" MULTI_PACKAGES words)"
+    multi="$(expand_vars "${multi}" "${mk}" words | tr '\t' ' ')"
     case " ${multi} " in
-    *'${?}'*)
-	echo '?'
-	return 0
-	;;
     '  '|' - ')
 	;;
     *' -main '*)
+	# The list has -main, whatever else in it did not expand.
 	if makeset "${mk}" FULLPKGNAME-main
 	then
 	    echo '?'
@@ -429,6 +458,54 @@ package_version()
     printf '%s\n' "${name}"
 }
 
+# Print the Makefile text of port ${2} on branch ${1} as make reads it:
+# the port's own Makefile with the Makefile.inc of the directory above
+# it, when there is one (lang/php keeps every PHP branch's names there).
+# bsd.port.mk includes that file, and is itself included last; a port
+# that includes bsd.port.arch.mk gets it at that line instead.
+read_makefile()
+{
+    local branch port parent found early
+    branch="${1}"
+    port="${2}"
+    parent="${port%/*}"
+
+    ports_git cat-file blob "${branch}:${port}/Makefile" \
+	> "${tmp}/port" 2> "${tmp}/errors" ||
+    die "Cannot read ${port}/Makefile on ${branch}:" \
+	"$(sed -n 1p "${tmp}/errors")"
+
+    if [ "${parent}" = "${port}" ]
+    then
+	cat "${tmp}/port"
+	return 0
+    fi
+    found="$(ports_git ls-tree --name-only "${branch}" \
+	"${parent}/Makefile.inc" 2> "${tmp}/errors")" ||
+    die "Cannot list ${parent}/ on ${branch}:" \
+	"$(sed -n 1p "${tmp}/errors")"
+    if [ -z "${found}" ]
+    then
+	cat "${tmp}/port"
+	return 0
+    fi
+    ports_git cat-file blob "${branch}:${parent}/Makefile.inc" \
+	> "${tmp}/inc" 2> "${tmp}/errors" ||
+    die "Cannot read ${parent}/Makefile.inc on ${branch}:" \
+	"$(sed -n 1p "${tmp}/errors")"
+
+    early="$(sed -n \
+	'/^\.[[:blank:]]*include[[:blank:]]*<bsd\.port\.arch\.mk>/{=;q;}' \
+	"${tmp}/port")"
+    # Either file may lack its final newline.
+    sed "${early:-$}q" "${tmp}/port"
+    echo
+    cat "${tmp}/inc"
+    echo
+    [ -z "${early}" ] ||
+    sed "1,${early}d" "${tmp}/port"
+}
+
 # Print the tracked ids a port's patches name, comma-separated, or
 # `-`.  OpenBSD names an id in a patch header more often than in the
 # file name, so both are searched.  -w keeps CVE-2026-6103 from
@@ -461,6 +538,32 @@ patch_ids()
     echo "${found:--}"
 }
 
+# Does branch ${1} list port ${2}?  A tree that cannot be read is an
+# error, never "not there".
+have_port()
+{
+    local listed
+    listed="$(ports_git ls-tree --name-only "${1}" "${2}/Makefile" \
+	2> "${tmp}/errors")" ||
+    die "Cannot list ${2} on ${1}:" "$(sed -n 1p "${tmp}/errors")"
+    [ -n "${listed}" ]
+}
+
+# A branch may have dropped a tracked port (a PHP branch at its end of
+# life), but never all of them: then the names or the clone are wrong.
+check_ports()
+{
+    local port
+    for port in ${PORTS}
+    do
+	if have_port "${1}" "${port}"
+	then
+	    return 0
+	fi
+    done
+    die "None of the tracked ports on ${1}: ${PORTS}"
+}
+
 while getopts b:hi:p:r: opt
 do
     case "${opt}" in
@@ -482,6 +585,12 @@ fi
 
 command -v git > /dev/null ||
 die 'git is required'
+
+# An empty list would print nothing and exit 0, like a good run.
+[ -n "$(echo ${BRANCHES})" ] ||
+die 'No branches to read'
+[ -n "$(echo ${PORTS})" ] ||
+die 'No ports to read'
 
 for v in ${BRANCHES}
 do
@@ -520,16 +629,22 @@ for branch in ${BRANCHES}
 do
     ports_git rev-parse --verify --quiet "${branch}^{commit}" > /dev/null ||
     die "No ${branch} in ${PORTS_REPO}"
+    check_ports "${branch}"
 done
 
 for branch in ${BRANCHES}
 do
     for port in ${PORTS}
     do
-	ports_git cat-file blob "${branch}:${port}/Makefile" \
-	    > "${tmp}/Makefile" 2> "${tmp}/errors" ||
-	die "Cannot read ${port}/Makefile on ${branch}:" \
-	    "$(sed -n 1p "${tmp}/errors")"
+	if ! have_port "${branch}" "${port}"
+	then
+	    printf '%s\t%s\t-\tabsent\n' "${branch}" "${port}"
+	    continue
+	fi
+
+	# Not in the substitution below: a die in there would only
+	# end its subshell.
+	read_makefile "${branch}" "${port}" > "${tmp}/Makefile"
 	mk="$(cat "${tmp}/Makefile")"
 
 	version="$(package_version "${mk}")"

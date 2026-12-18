@@ -198,6 +198,27 @@ class NixosFirstShippedTest(unittest.TestCase):
         self.assert_found(
             self.run_script("nixos-26.05", self.commits[0][:7]), 1)
 
+    def test_nixpkgs_release_channel_has_its_own_prefix(self):
+        # nixpkgs-26.11 is published under nixpkgs/26.11/, not at the
+        # top of nixpkgs/ where nixpkgs-unstable's releases are.  The
+        # top holds a release that contains the commit, so reading the
+        # wrong prefix gives the wrong answer rather than none.
+        self.bucket.releases["nixpkgs/"] = [
+            ("nixpkgs-27.05pre1.%s" % self.commits[-1][:12], "2026-09-01")]
+        self.bucket.releases["nixpkgs/26.11/"] = [
+            ("nixpkgs-26.11pre%d.%s" % (i, sha[:12]), "2026-11-%02d" % i)
+            for i, sha in enumerate(self.commits, 1)]
+        result = self.run_script("nixpkgs-26.11", self.commits[2])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "nixpkgs-26.11\tnixpkgs-26.11pre3.%s\t2026-11-03\n"
+            % self.commits[2][:12])
+        self.assertEqual(result.stderr, "")
+        listed = {q.get("prefix", "") for q in self.bucket.requests
+                  if not q.get("prefix", "").endswith("/git-revision")}
+        self.assertEqual(listed, {"nixpkgs/26.11/"})
+
     def test_commit_no_release_contains_yet(self):
         self.git("commit", "-q", "--allow-empty", "-m", "later")
         later = self.git("rev-parse", "HEAD").strip()

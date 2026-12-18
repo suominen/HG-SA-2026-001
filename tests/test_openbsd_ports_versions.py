@@ -8,8 +8,8 @@ port's patches/ on that branch.
 
 import os
 
-from helpers import (FixtureRepo, TempDirTest, planted_repo, replaced_repo,
-                     rows, run, script)
+from helpers import (GIT_ENV, FixtureRepo, TempDirTest, planted_repo,
+                     replaced_repo, rows, run, script)
 
 SCRIPT = script("openbsd-ports-versions")
 
@@ -37,6 +37,21 @@ MULTI_PORT = ("COMMENT-main =\t\tmessage bus system\n\n"
               "MULTI_PACKAGES =\t\t-main -suid\n\n"
               ".include <bsd.port.mk>\n")
 
+# lang/php/8.5: the port's Makefile sets little but the version; the
+# names come from lang/php/Makefile.inc, which bsd.port.mk includes
+# from the directory above every port.
+PHP_PORT = ("PHP_VERSION=\t8.5.13\n\nPHP_PKGSPEC=\t>=8.5,<8.6\n\n"
+            ".include <bsd.port.mk>\n")
+PHP_INC = ("COMMENT-main=\tserver-side HTML-embedded scripting language\n\n"
+           "PV=\t\t${PHP_VERSION:R}\n"
+           "PKGNAME-main?=\tphp-${PHP_VERSION:L}\n"
+           "PKGSTEM-main=\tphp-${PV}\nDISTNAME?=\tphp-${PHP_VERSION}\n\n"
+           "PHP_EXTENSIONS+=\t-bz2 -curl \\\n\t\t\t-zip\n\n"
+           "SAPI+=\t\t\t-main -apache -cgi -dbg\n\n"
+           "MULTI_PACKAGES=\t${SAPI} ${PHP_EXTENSIONS}\n\n"
+           ".for i in ${MULTI_PACKAGES:N-main:S/-//g}\n"
+           "PKGNAME-${i}=\tphp-${i}-${PHP_VERSION:L}\n.endfor\n")
+
 PY_PORT = ("COMMENT =\t\tzstd bindings\n\nMODPY_DISTV=\t1.2.1\n"
            "DISTNAME=\tzstd-${MODPY_DISTV}\n"
            "PKGNAME=\tpy-zstd-${MODPY_DISTV}\n\n"
@@ -52,11 +67,12 @@ class OpenbsdPortsVersionsTest(TempDirTest):
             f.write(IDS)
 
     def lookup(self, *args, ports="archivers/foo", branches=BRANCHES,
-               fetched=0):
+               fetched=0, env=GIT_ENV):
         if fetched is not None:
             self.repo.fetched(days_ago=fetched)
         return run([SCRIPT, "-b", branches, "-i", self.ids,
-                    "-p", ports, "-r", self.repo.path] + list(args))
+                    "-p", ports, "-r", self.repo.path] + list(args),
+                   env=env)
 
     def publish(self, files):
         sha = self.repo.commit(files)
@@ -194,7 +210,9 @@ class OpenbsdPortsVersionsTest(TempDirTest):
                 "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES =\t-lib -docs\n",
                 "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES =\t-mainx\n",
                 # A list this cannot evaluate.
-                "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES +=\t-main\n",
+                "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES =\t${LIST}\n",
+                "DISTNAME =\tfoo-1.0\nLIST !=\techo -main\n"
+                "MULTI_PACKAGES =\t${LIST}\n",
                 "DISTNAME =\tfoo-1.0\n.if ${MACHINE_ARCH} == amd64\n"
                 "MULTI_PACKAGES =\t-main -docs\n.endif\n",
                 MULTI_PORT + "REVISION-main =\t${R}\n",
@@ -265,11 +283,97 @@ class OpenbsdPortsVersionsTest(TempDirTest):
                          "GH_TAGNAME =\tv1.2.1\n"),
             "1.2.1")
 
+    def php_version(self, port=PHP_PORT, inc=PHP_INC):
+        self.publish({"lang/php/8.5/Makefile": port,
+                      "lang/php/Makefile.inc": inc})
+        result = self.lookup(ports="lang/php/8.5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return rows(result.stdout)
+
+    def test_parent_makefile_inc_is_read(self):
+        self.assertEqual(self.php_version(), [
+            ("origin/master", "lang/php/8.5", "8.5.13", "-")])
+        self.assertEqual(
+            self.php_version(PHP_PORT + "REVISION=\t0\n")[0][2],
+            "8.5.13p0")
+        self.assertEqual(
+            self.php_version(PHP_PORT.replace("8.5.13", "8.6.0RC3"))[0][2],
+            "8.6.0rc3")
+
+    def test_parent_makefile_inc_is_read_after_the_port(self):
+        # The port includes bsd.port.mk, and so Makefile.inc, last: a
+        # ?= there yields to the port, a plain = overrides it.
+        port = "DISTNAME=\tfoo-1.0\nREVISION=\t1\n.include <bsd.port.mk>"
+        for inc, want in (
+                ("DISTNAME?=\tbar-2.0\n", "1.0p1"),
+                ("DISTNAME=\tbar-2.0\n", "2.0p1"),
+                ("REVISION=\t4\n", "1.0p4")):
+            with self.subTest(inc=inc):
+                self.assertEqual(self.php_version(port, inc)[0][2], want)
+
+    def test_early_include_of_parent_makefile_inc(self):
+        # bsd.port.arch.mk includes Makefile.inc where it stands: what
+        # the port assigns after it wins, what it assigned before loses.
+        head = "DISTNAME=\tfoo-1.0\n"
+        arch = ".include <bsd.port.arch.mk>\n"
+        for port, want in (
+                (head + arch + "REVISION=\t3\n", "1.0p3"),
+                (head + "REVISION=\t3\n" + arch, "1.0p1"),
+                (head + arch + "REVISION?=\t3\n", "1.0p1"),
+                (head + "#" + arch + "REVISION=\t3\n", "1.0p1")):
+            with self.subTest(port=port):
+                self.assertEqual(
+                    self.php_version(port, "REVISION=\t1")[0][2], want)
+
+    def test_lower_casing_reaches_nested_references(self):
+        # x11/gnustep: PKGNAME ?= ${DISTNAME:L} in Makefile.inc.
+        for text, want in (
+                ("V=\t1.31.1RC2\nDISTNAME=\tFoo-${V}\n"
+                 "PKGNAME=\t${DISTNAME:L}\n", "1.31.1rc2"),
+                ("V=\t1.0\nW=\t${V}B\nDISTNAME=\tFoo-${W:L}\n"
+                 "PKGNAME=\t${DISTNAME:L}\n", "1.0b"),
+                ("V=\tv1.0\nDISTNAME=\tFoo-${V:S/v//}\n"
+                 "PKGNAME=\t${DISTNAME:L}\n", "?"),
+                ("DISTNAME=\tFoo-${UNSET}\n"
+                 "PKGNAME=\t${DISTNAME:L}\n", "?"),
+                ("V=\t${V:L}\nPKGNAME=\tfoo-${V}\n", "?")):
+            with self.subTest(text=text):
+                self.assertEqual(self.version(text), want)
+
+    def test_unreadable_parent_makefile_inc_fails(self):
+        self.publish({"lang/php/8.5/Makefile": PHP_PORT,
+                      "lang/php/Makefile.inc": PHP_INC})
+        self.repo.drop_blob("origin/master", "lang/php/Makefile.inc")
+        result = self.lookup(ports="lang/php/8.5")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lang/php/Makefile.inc", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_appended_package_list(self):
+        for text in (
+                "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES +=\t-main\n",
+                "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES =\t-docs\n"
+                "MULTI_PACKAGES +=\t-main\n",
+                "DISTNAME =\tfoo-1.0\nMULTI_PACKAGES =\t-main\n"
+                "MULTI_PACKAGES +=\t-docs\n",
+                # The list has -main, whatever else did not expand.
+                "DISTNAME =\tfoo-1.0\n"
+                "MULTI_PACKAGES =\t-main ${X:S/a/b/}\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.version(text + "REVISION-main=\t2\n"),
+                                 "1.0p2")
+
     def test_unknown_shapes_print_question_mark(self):
         for text in (
                 "PKGNAME =\t${DISTNAME:C/v//}\nDISTNAME =\tfoo-v1\n",
                 "PKGNAME =\tfoo-${UNSET}\n",
                 "DISTNAME =\tfoo-1.0\nREVISION =\t${R}\n",
+                "DISTNAME =\tfoo-1.0\nREVISION +=\t1\n",
+                "R =\t1\nDISTNAME =\tfoo-1.0\nREVISION :=\t${R}\n",
+                "DISTNAME =\tfoo-1.0\n.for i in 1 2\n"
+                "REVISION =\t${i}\n.endfor\n",
+                # Expands to itself for ever.
+                "V =\t${V}\nDISTNAME =\tfoo-${V}\n",
                 "DISTNAME =\tfoo-1.0\n.if ${MACHINE_ARCH} == amd64\n"
                 "REVISION =\t1\n.endif\n"):
             with self.subTest(text=text):
@@ -331,6 +435,21 @@ class OpenbsdPortsVersionsTest(TempDirTest):
         self.assertIn("git grep failed", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_temporary_files_are_removed(self):
+        # After a good run and after one that dies with files written.
+        sha = self.publish({
+            "archivers/foo/Makefile": GITHUB_PORT,
+            "archivers/foo/patches/patch-a": "Build fix.\n",
+        })
+        tmpdir = os.path.join(self.tmp, "tmpdir")
+        os.mkdir(tmpdir)
+        env = dict(GIT_ENV, TMPDIR=tmpdir)
+        self.assertEqual(self.lookup(env=env).returncode, 0)
+        self.assertEqual(os.listdir(tmpdir), [])
+        self.repo.drop_blob(sha, "archivers/foo/patches/patch-a")
+        self.assertNotEqual(self.lookup(env=env).returncode, 0)
+        self.assertEqual(os.listdir(tmpdir), [])
+
     def test_missing_branch_fails(self):
         self.publish({"archivers/foo/Makefile": GITHUB_PORT})
         result = self.lookup(branches="origin/master origin/OPENBSD_8_0")
@@ -338,6 +457,37 @@ class OpenbsdPortsVersionsTest(TempDirTest):
         self.assertIn("origin/OPENBSD_8_0", result.stderr)
         # Checked before any row prints: no partial listing.
         self.assertEqual(result.stdout, "")
+
+    def test_port_gone_from_a_branch_is_absent(self):
+        # PHP branches are removed at their end of life; the other
+        # ports' rows must still print.
+        self.repo.publish("master", self.repo.commit({
+            "archivers/bar/Makefile": GITHUB_PORT}))
+        self.repo.move_head_away()
+        result = self.lookup(ports="archivers/foo archivers/bar")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/master", "archivers/foo", "-", "absent"),
+            ("origin/master", "archivers/bar", "1.2.1", "-")])
+
+    def test_unreadable_tree_is_not_absent(self):
+        sha = self.publish({"archivers/foo/Makefile": GITHUB_PORT,
+                           "archivers/bar/Makefile": PY_PORT})
+        self.repo.drop_blob(sha, "archivers/foo")
+        result = self.lookup(ports="archivers/bar archivers/foo")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot list archivers/foo", result.stderr)
+        self.assertNotIn("absent", result.stdout)
+
+    def test_empty_lists_fail(self):
+        for kwargs in ({"branches": ""}, {"branches": " "},
+                       {"branches": " \t "}, {"ports": ""},
+                       {"ports": " "}, {"ports": " \t "}):
+            with self.subTest(**kwargs):
+                result = self.lookup(**kwargs)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("to read", result.stderr)
 
     def test_missing_port_fails(self):
         self.publish({"archivers/bar/Makefile": GITHUB_PORT})
