@@ -260,7 +260,8 @@ ports, pkgsrc — which `tests/test_table_groups.py` holds
 - **NixOS:** channels paired with their `-small` gate, newest
   first: the unstable pair, the 26.11 pair, the 26.05 pair.
 - **nixpkgs:** `master` branch, `release-26.11` branch,
-  `release-26.05` branch, then `nixpkgs-unstable`.
+  `release-26.05` branch, then `nixpkgs-26.11` and
+  `nixpkgs-unstable`.
 - **OpenBSD ports:** `-current`, then 8.0 `-stable`.
 - **pkgsrc:** `pkgsrc-current` first, then the quarterly branches
   **descending**.
@@ -552,7 +553,7 @@ tracker small and self-validating.
 | Debian sid / forky / 13 (trixie) / 12 (bookworm) | Debian security tracker (the `mercurial` source-package page); versions from `scripts/debian-versions` |
 | FreeBSD ports `main` / `2026Q4` | local ports clone — `origin/main`, `origin/2026Q4` |
 | NixOS `nixos-unstable`, `nixos-26.11`, `nixos-26.05`, and their `-small` channels | local nixpkgs clone at the channel's revision |
-| nixpkgs `master` / `release-26.11` / `release-26.05` branches, `nixpkgs-unstable` | local nixpkgs clone |
+| nixpkgs `master` / `release-26.11` / `release-26.05` branches, `nixpkgs-26.11`, `nixpkgs-unstable` | local nixpkgs clone |
 | OpenBSD ports `-current` | local ports clone — `origin/master` |
 | OpenBSD ports 8.0 `-stable` | the `packages-stable` index; the `OPENBSD_8_0` branch through the CVS web |
 | `pkgsrc-current` / `pkgsrc-2026Q3` `devel/py-mercurial` | local pkgsrc clone — `origin/trunk`, `origin/pkgsrc-2026Q3` |
@@ -690,11 +691,15 @@ the last two hours, so a fast-moving channel can still be ahead of it;
 for interactive use refresh it yourself with
 `git -C ~/src/nixos/nixpkgs fetch --quiet origin` first.
 
-Track the two rolling channels, the four current-release channels
-(26.11 and 26.05), and `nixpkgs-unstable`; the `-small` variants have
-a lighter Hydra gate and usually lead their siblings by hours to
-days. Which release channels are tracked changes only in an
-interactive session.
+Track the two rolling channels, the four current-release channels (26.11
+and 26.05), and the two channels for non-NixOS users: `nixpkgs-unstable`
+and `nixpkgs-26.11`. Each release has one such channel: it was named
+`nixpkgs-XX.YY-darwin` up to 26.05 and is plain `nixpkgs-XX.YY` from
+26.11 on, so neither `nixpkgs-26.05` nor `nixpkgs-26.11-darwin` exists.
+`nixpkgs-26.05-darwin` is not tracked. The `-small` variants have a
+lighter Hydra gate and usually lead their siblings by hours to days.
+Which release channels are tracked changes only in an interactive
+session.
 
 ```sh
 ~/src/HG-SA-2026-001/scripts/nixpkgs-versions
@@ -736,7 +741,7 @@ chains:
 - `staging` → `staging-next` → `master` → `nixos-unstable-small`,
   `nixos-unstable`, `nixpkgs-unstable`
 - `staging-XX.YY` → `staging-next-XX.YY` → `release-XX.YY` →
-  `nixos-XX.YY-small`, `nixos-XX.YY`
+  `nixos-XX.YY-small`, `nixos-XX.YY`, `nixpkgs-XX.YY` (26.11 only)
 
 For each row:
 
@@ -811,11 +816,11 @@ Staged. Track them as their own rows, reading them with
 ~/src/HG-SA-2026-001/scripts/nixpkgs-versions branch:master branch:release-26.11 branch:release-26.05
 ```
 
-Order those rows by propagation — `master`, then the release
-branches, then the channel that republishes `master` (see the
-row-order rule in `~/src/cve-tracker-template/DESIGN.md`). *Fixed
-since* then comes out non-decreasing down the group, which is a
-visible check that no channel predates its branch.
+Order those rows by propagation — `master`, then the release branches,
+then the channels that republish them (see the row-order rule in
+`~/src/cve-tracker-template/DESIGN.md`). *Fixed since* then comes out
+non-decreasing down the group, which is a visible check that no channel
+predates its branch.
 
 A branch row's *Fixed since* is the date the fix landed on that branch
 (the rule and its rationale are in

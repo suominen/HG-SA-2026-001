@@ -29,8 +29,12 @@ PROG="${0##*/}"
 
 NIXPKGS="${HOME}/src/nixos/nixpkgs"
 CHANNEL_URL='https://channels.nixos.org'
+# The release's channel for non-NixOS users is nixpkgs-XX.YY from
+# 26.11 on; up to 26.05 it is nixpkgs-XX.YY-darwin, and the plain name
+# does not exist.
 CHANNELS='nixos-unstable nixos-unstable-small nixos-26.11 nixos-26.11-small'
-CHANNELS="${CHANNELS} nixos-26.05 nixos-26.05-small nixpkgs-unstable"
+CHANNELS="${CHANNELS} nixos-26.05 nixos-26.05-small nixpkgs-26.11"
+CHANNELS="${CHANNELS} nixpkgs-unstable"
 # Channels and branch:<name> rows that may not exist yet: a release
 # about to be cut. Such a name prints an `absent` row instead of
 # failing, so a tracker can list it ahead of the release. Any other

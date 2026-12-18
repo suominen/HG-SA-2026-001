@@ -165,7 +165,7 @@ mails the summary.
   OpenBSD package index, or, for NixOS, `scripts/nixos-first-shipped`.
 - **Distro scope:** the five groups where the zstd tracker already
   follows Mercurial, chosen by the user at seed — Debian sid / forky /
-  13 / 12; FreeBSD ports `main` and `2026Q4`; the seven
+  13 / 12; FreeBSD ports `main` and `2026Q4`; the eight
   NixOS-ecosystem channels plus the ungated `master`,
   `release-26.11`, and `release-26.05` branches; OpenBSD ports
   `-current` and 8.0 `-stable`; and pkgsrc `devel/py-mercurial` on

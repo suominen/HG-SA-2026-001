@@ -237,7 +237,7 @@ works without them.
         staging -> staging-next -> master -> nixos-unstable-small,
           nixos-unstable, nixpkgs-unstable
         staging-XX.YY -> staging-next-XX.YY -> release-XX.YY ->
-          nixos-XX.YY-small, nixos-XX.YY
+          nixos-XX.YY-small, nixos-XX.YY, nixpkgs-XX.YY (26.11 only)
 
       Read the staging branches. If this read fails, leave alone
       what depends on it — a branch row's move between Vulnerable
@@ -279,11 +279,12 @@ works without them.
         @HELPERS@/nixos-first-shipped nixos-unstable <commit>
 
       origin/master serves nixos-unstable, nixos-unstable-small and
-      nixpkgs-unstable; origin/release-26.11 serves nixos-26.11 and
-      nixos-26.11-small, and origin/release-26.05 serves nixos-26.05
-      and nixos-26.05-small — the release channels ship the backport
-      rather than the master commit, so look its SHA up on the release
-      branch. A BRANCH row's Fixed since is instead the date the fix
+      nixpkgs-unstable; origin/release-26.11 serves nixos-26.11,
+      nixos-26.11-small and nixpkgs-26.11, and origin/release-26.05
+      serves nixos-26.05 and nixos-26.05-small — the release
+      channels ship the backport rather than the master commit, so
+      look its SHA up on the release branch. A BRANCH row's Fixed
+      since is instead the date the fix
       LANDED on that branch — not the fixing commit's own date. The
       branch's first-parent history lists the merge that brought it in
       (or the commit itself, if pushed directly):
