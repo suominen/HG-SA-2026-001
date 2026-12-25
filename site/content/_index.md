@@ -3,7 +3,7 @@ title: "HG-SA-2026-001 — Mercurial 7.2.6 security release (4 advisories)"
 description: "Mercurial code execution through hg archive, parallel updates, and .hgsub (HG-SA-2026-001 to HG-SA-2026-004), fixed in Mercurial 7.2.6 — upstream Mercurial, Debian, FreeBSD ports, NixOS, OpenBSD ports, and pkgsrc patch status tracker"
 layout: "single"
 date: 2026-12-03
-lastmod: 2026-12-24
+lastmod: 2026-12-25
 cover:
   image: "hg-sa-2026-001-tracker.png"
   alt: "HG-SA-2026-001 — Mercurial 7.2.6 security release tracker"
@@ -104,7 +104,7 @@ became available.
 | Debian | 12 (bookworm) | `6.3.2-1+deb12u1` | — | — | :x: Vulnerable |
 | FreeBSD ports | `main` | `7.2.6` | `7.2.6` | 2026-12-06 | :white_check_mark: Fixed |
 | FreeBSD ports | `2026Q4` | `7.2.6` | `7.2.6` | 2026-12-06 | :white_check_mark: Fixed |
-| NixOS | `nixos-unstable` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `master` |
+| NixOS | `nixos-unstable` | `7.2.6` | `7.2.6` | 2026-12-25 | :white_check_mark: Fixed |
 | NixOS | `nixos-unstable-small` | `7.2.6` | `7.2.6` | 2026-12-24 | :white_check_mark: Fixed |
 | NixOS | `nixos-26.11` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging-next-26.11` |
 | NixOS | `nixos-26.11-small` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging-next-26.11` |
@@ -114,7 +114,7 @@ became available.
 | nixpkgs | `release-26.11` branch | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging-next-26.11` |
 | nixpkgs | `release-26.05` branch | `7.1.2` | — | — | :x: Vulnerable |
 | nixpkgs | `nixpkgs-26.11` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `staging-next-26.11`; channel for non-NixOS Nix users |
-| nixpkgs | `nixpkgs-unstable` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `master`; channel for non-NixOS Nix users |
+| nixpkgs | `nixpkgs-unstable` | `7.2.6` | `7.2.6` | 2026-12-25 | :white_check_mark: Fixed — channel for non-NixOS Nix users |
 | OpenBSD ports | `-current` | `7.2.6` | `7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
 | OpenBSD ports | 8.0 `-stable` | `7.2.6` | `7.2.6` | 2026-12-04 | :white_check_mark: Fixed |
 | pkgsrc | `pkgsrc-current` | `py314-mercurial-7.2.6` | `py314-mercurial-7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
@@ -171,12 +171,11 @@ nixpkgs builds Mercurial from a single expression,
 series, which gets no upstream release: it needs either backported
 patches or a move to 7.2.6.
 
-The 7.2.6 update for unstable has reached `master`, and
-`nixos-unstable-small` already publishes a build carrying it;
-`nixos-unstable` and `nixpkgs-unstable` wait for their next publish
-after that merge. The 26.11 backport has reached
-`staging-next-26.11`, one merge short of `release-26.11` and the
-channels that build from it.
+The 7.2.6 update for unstable has reached `master`, and every
+unstable channel — `nixos-unstable`, `nixos-unstable-small`, and
+`nixpkgs-unstable` — now publishes a build carrying it. The 26.11
+backport has reached `staging-next-26.11`, one merge short of
+`release-26.11` and the channels that build from it.
 
 `nixpkgs-unstable` and `nixpkgs-26.11` are the channels for Nix users
 outside NixOS — on macOS or another Linux distribution; `nixpkgs-26.11`
@@ -395,6 +394,8 @@ reproduced. Most readers never need it.
     file under `pkgs/by-name/me/mercurial` names a tracked advisory.
   - `nixos-unstable-small` first shipped the fix as release
     `nixos-27.05pre1151005.6303457f2fb1`.
+  - `nixos-unstable` first shipped the fix as release
+    `nixos-27.05pre1151249.cdaea047fcab`.
 - **NixOS security tracker** ([tracker.security.nixos.org][nixos-sec])
   — a JS-rendered application; linked for readers, not read by this
   tracker.
@@ -413,6 +414,8 @@ reproduced. Most readers never need it.
 - **nixpkgs-unstable, nixpkgs-26.11** (local nixpkgs clone,
   `scripts/nixpkgs-versions`):
   - Both read the same way as the NixOS channels.
+  - `nixpkgs-unstable` first shipped the fix as release
+    `nixpkgs-27.05pre1151133.c6886d43ba48`.
 - **OpenBSD ports** (local clone, `scripts/openbsd-ports-versions`;
   the 8.0 package index on `cdn.openbsd.org`):
   - `devel/mercurial` on `origin/master` reached 7.2.6 in commit
