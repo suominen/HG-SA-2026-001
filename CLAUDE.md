@@ -556,7 +556,7 @@ tracker small and self-validating.
 | nixpkgs `master` / `release-26.11` / `release-26.05` branches, `nixpkgs-26.11`, `nixpkgs-unstable` | local nixpkgs clone |
 | OpenBSD ports `-current` | local ports clone — `origin/master` |
 | OpenBSD ports 8.0 `-stable` | the `packages-stable` index; the `OPENBSD_8_0` branch through the CVS web |
-| `pkgsrc-current` / `pkgsrc-2026Q3` `devel/py-mercurial` | local pkgsrc clone — `origin/trunk`, `origin/pkgsrc-2026Q3` |
+| `pkgsrc-current` / `pkgsrc-2026Q4` `devel/py-mercurial` | local pkgsrc clone — `origin/trunk`, `origin/pkgsrc-2026Q4` |
 
 Other distributions (Ubuntu, Fedora, Rocky/RHEL, EPEL, Alpine, Arch,
 Amazon Linux, Proxmox VE) are out of scope and should not be added —
@@ -583,9 +583,15 @@ package stream whose updates had already ended before the disclosure
 gets no row; one that goes end-of-life *while tracked* keeps its
 rows, frozen at their final verdict.
 
-**When `pkgsrc-2026Q4` or FreeBSD ports `2027Q1` is cut** (both
-around the turn of the year), add its row above the older quarterly
-row and add the branch to `BRANCHES` in `scripts/pkgsrc-versions` or
+**`pkgsrc-2026Q4` was cut on 2026-12-26**, after 7.2.6 reached trunk,
+so its row is born fixed (see *"First fixed" and "Fixed since"
+columns*). The `pkgsrc-2026Q3` row had already flipped and was
+retired with the cut; the helper no longer reads that branch.
+
+**When `pkgsrc-2027Q1` or FreeBSD ports `2027Q1` is cut** (pkgsrc's
+around the end of March, the ports one around the turn of the year),
+add its row above the older quarterly row and add the branch to
+`BRANCHES` in `scripts/pkgsrc-versions` or
 `scripts/freebsd-ports-versions` in an interactive session (the
 headless agent cannot edit `scripts/`). Retire the older quarterly
 row only if it has already flipped — a still-vulnerable row stays.
@@ -851,7 +857,7 @@ If `~/src/nixos/nixpkgs` is missing, fail loudly rather than guessing.
 pkgsrc (the NetBSD package collection; also used on SmartOS, macOS via
 pkgin, etc.) lives in a local clone at `~/src/netbsd/pkgsrc`. Track
 `origin/trunk` (= `pkgsrc-current`, the rolling tip) and the current
-quarterly stable branch, `origin/pkgsrc-2026Q3` — quarterly
+quarterly stable branch, `origin/pkgsrc-2026Q4` — quarterly
 branches receive fixes by cherry-pick and can lag trunk by weeks, and
 quarterly is what most pkgsrc hosts actually run.
 
@@ -883,8 +889,9 @@ Makefile sets one, from three files on each branch:
 ~/src/HG-SA-2026-001/scripts/git-read -C ~/src/netbsd/pkgsrc show <branch>:lang/python/pyversion.mk
 ```
 
-`<NNN>` is `PYTHON_VERSION_DEFAULT` in the last — **314 on trunk, 313
-on `pkgsrc-2026Q3`** at seed. Never record `?` as a version.
+`<NNN>` is `PYTHON_VERSION_DEFAULT` in the last — **314 on trunk and
+on `pkgsrc-2026Q4`** when the branch was cut. Never record `?` as a
+version.
 
 `PKGREVISION` bumps for many reasons besides security patches —
 recursive bumps for shared-library ABI, dependency tweaks,

@@ -340,7 +340,7 @@ works without them.
       branch carries, and flip only if it names every advisory.
 
    f. pkgsrc — devel/py-mercurial on origin/trunk (= pkgsrc-current)
-      and origin/pkgsrc-2026Q3:
+      and origin/pkgsrc-2026Q4:
 
         @HELPERS@/pkgsrc-versions
 
@@ -355,18 +355,18 @@ works without them.
         @HELPERS@/git-read -C ~/src/netbsd/pkgsrc show origin/trunk:lang/python/pyversion.mk
 
       (<NNN> is PYTHON_VERSION_DEFAULT; repeat with
-      origin/pkgsrc-2026Q3.) Never record `?` as a version. VERSION at
+      origin/pkgsrc-2026Q4.) Never record `?` as a version. VERSION at
       7.2.6 or later fixes the row. An id in the helper's last column
       means a patch names it — read the patch to see which advisories
       it covers. Derive a flip's Fixed since from the fixing commit,
       chosen by content (the oldest VERSION change reaching 7.2.6):
 
-        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G '^VERSION=' origin/pkgsrc-2026Q3 -- devel/py-mercurial/version.mk
+        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G '^VERSION=' origin/pkgsrc-2026Q4 -- devel/py-mercurial/version.mk
 
       A backport patch leaves VERSION alone; date it by the patch
       naming the advisory instead:
 
-        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G 'HG-SA-2026-<nnn>' origin/pkgsrc-2026Q3 -- devel/py-mercurial/patches/
+        @HELPERS@/git-read -C ~/src/netbsd/pkgsrc log --format='%h %ad %s' --date=short -G 'HG-SA-2026-<nnn>' origin/pkgsrc-2026Q4 -- devel/py-mercurial/patches/
 
       First fixed is the full identifier including nbN.
 

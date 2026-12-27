@@ -169,7 +169,7 @@ mails the summary.
   NixOS-ecosystem channels plus the ungated `master`,
   `release-26.11`, and `release-26.05` branches; OpenBSD ports
   `-current` and 8.0 `-stable`; and pkgsrc `devel/py-mercurial` on
-  `pkgsrc-current` and `pkgsrc-2026Q3`. Rocky Linux, EPEL, Amazon
+  `pkgsrc-current` and `pkgsrc-2026Q4`. Rocky Linux, EPEL, Amazon
   Linux, Arch, Fedora, and Proxmox are *out of scope*.
 - **Run budget:** `scripts/auto-update` passes `--max-budget-usd 5`,
   as the newer trackers do; the Git tracker it was seeded from had 3.
