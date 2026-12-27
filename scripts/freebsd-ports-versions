@@ -98,7 +98,11 @@ files/, in a file name or a file body -- or \`-\` when none is.
 A tracked quarterly branch the clone does not have yet -- one FreeBSD
 has not cut -- prints \`-\` for the version and \`absent\` in the last
 column instead of failing, so the row can exist ahead of the branch.
-A port the branch does not carry prints the same. A missing
+A port the branch does not carry prints the same. A quarterly branch
+the clone has that is newer than every listed one -- one cut since
+the list was last edited -- is read too, after the listed branches
+and newest first, with a warning naming it; a list with no quarterly
+branch gets none. A missing
 origin/main, a branch with none of the ports, or a port that is listed
 but cannot be read is an error: the clone is not what it should be. A
 clone not fetched in the last 24 hours draws a warning, since every
@@ -434,14 +438,46 @@ then
     warn "${PORTS_REPO} not fetched in the last 24 hours; rows may be stale"
 fi
 
-# The newest quarterly branch the clone has; a tracked quarterly branch
-# missing from the clone is only legitimate if it is newer than this.
-newest="$(ports_git for-each-ref --format='%(refname:short)' \
+# Every quarterly branch the clone has, oldest first: the names sort
+# in date order. lstrip, not short: a local branch of the same name
+# turns the short name into remotes/origin/..., which is no match,
+# and the branch would go unread in silence instead of failing as
+# an ambiguous name does.
+quarterlies="$(ports_git for-each-ref --format='%(refname:lstrip=2)' \
     'refs/remotes/origin/*' |
+    grep -x 'origin/[0-9][0-9][0-9][0-9]Q[1-4]' |
+    sort)" ||
+true
+
+# The newest of them; a tracked quarterly branch missing from the
+# clone is only legitimate if it is newer than this.
+newest="$(printf '%s\n' "${quarterlies}" | sed -n '$p')"
+
+# A quarterly branch cut since the list was last edited is read too,
+# after the listed ones and newest first: FreeBSD cuts one every three
+# months, and a list nobody has edited would otherwise go on
+# reporting the superseded branch as the current one. A list that
+# names no quarterly branch asks for none.
+listed="$(printf '%s\n' ${BRANCHES} |
     grep -x 'origin/[0-9][0-9][0-9][0-9]Q[1-4]' |
     sort |
     sed -n '$p')" ||
 true
+unlisted=''
+if [ -n "${listed}" ]
+then
+    for branch in ${quarterlies}
+    do
+	if [ "${branch}" != "${listed}" ] &&
+	    [ "$(printf '%s\n%s\n' "${listed}" "${branch}" |
+		sort | sed -n '$p')" = "${branch}" ]
+	then
+	    warn "${branch} is newer than every listed quarterly branch;" \
+		'reading it too'
+	    unlisted="${branch} ${unlisted}"
+	fi
+    done
+fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT INT TERM HUP
@@ -480,7 +516,10 @@ do
     fi
 done
 
-for branch in ${BRANCHES}
+# An unlisted branch is not held to the rule that a branch carries at
+# least one of the ports: a port only the listed quarterly branch has
+# (a series that left main) prints `absent` on the next one.
+for branch in ${BRANCHES} ${unlisted}
 do
     if ! ports_git rev-parse --verify --quiet \
 	"${branch}^{commit}" > /dev/null

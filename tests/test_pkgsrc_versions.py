@@ -245,6 +245,139 @@ class PkgsrcVersionsTest(TempDirTest):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pkgsrc-2026Q3", result.stderr)
 
+    def test_newer_unlisted_quarterly_branch_is_read(self):
+        # NetBSD cut a branch since the list was last edited.
+        self.repo.publish("trunk", self.repo.commit(
+            {"net/foo/Makefile": makefile("foo-1.2.4")}))
+        old = self.repo.commit({"net/foo/Makefile": makefile("foo-1.2.3")})
+        self.repo.publish("pkgsrc-2026Q2", old)
+        self.repo.publish("pkgsrc-2026Q3", old)
+        self.repo.publish("pkgsrc-2026Q4", self.repo.commit(
+            {"net/foo/Makefile": makefile("foo-1.2.4", pkgrevision=1)}))
+        self.repo.move_head_away()
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/trunk", "net/foo", "foo-1.2.4", "-"),
+            ("origin/pkgsrc-2026Q3", "net/foo", "foo-1.2.3", "-"),
+            ("origin/pkgsrc-2026Q4", "net/foo", "foo-1.2.4nb1", "-"),
+        ])
+        self.assertIn("warning: origin/pkgsrc-2026Q4", result.stderr)
+        self.assertNotIn("pkgsrc-2026Q2", result.stderr)
+
+    def test_every_newer_unlisted_quarterly_branch_is_read(self):
+        # Two cuts went by: both are read, the newest first.
+        sha = self.publish_both({"net/foo/Makefile": makefile("foo-1.2.4")})
+        self.repo.publish("pkgsrc-2026Q4", sha)
+        self.repo.publish("pkgsrc-2027Q1", sha)
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r[0] for r in rows(result.stdout)], [
+            "origin/trunk", "origin/pkgsrc-2026Q3",
+            "origin/pkgsrc-2027Q1", "origin/pkgsrc-2026Q4"])
+        self.assertIn("warning: origin/pkgsrc-2027Q1", result.stderr)
+        self.assertIn("warning: origin/pkgsrc-2026Q4", result.stderr)
+
+    def test_listed_newest_quarterly_branch_draws_no_warning(self):
+        sha = self.publish_both({"net/foo/Makefile": makefile("foo-1.2.4")})
+        self.repo.publish("pkgsrc-2026Q2", sha)
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(rows(result.stdout)), 2)
+        self.assertEqual(result.stderr, "")
+
+    def test_no_quarterly_listed_reads_no_quarterly(self):
+        # A list without a quarterly branch asks for none.
+        sha = self.publish_both({"net/foo/Makefile": makefile("foo-1.2.4")})
+        self.repo.publish("pkgsrc-2026Q4", sha)
+        for branches in ("origin/trunk", sha):
+            result = self.lookup(branches=branches)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([r[0] for r in rows(result.stdout)], [branches])
+            self.assertEqual(result.stderr, "")
+
+    def test_branch_listed_ahead_of_its_cut_is_still_absent(self):
+        # Nothing newer than the newest listed name: nothing is added.
+        self.publish_both({"net/foo/Makefile": makefile("foo-1.2.4")})
+        result = self.lookup(
+            branches="origin/trunk origin/pkgsrc-2026Q4 origin/pkgsrc-2026Q3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r[0] for r in rows(result.stdout)], [
+            "origin/trunk", "origin/pkgsrc-2026Q4", "origin/pkgsrc-2026Q3"])
+        self.assertEqual(rows(result.stdout)[1][2:], ("-", "absent"))
+        self.assertEqual(result.stderr, "")
+
+    def test_two_listed_quarterly_branches_add_nothing(self):
+        # The list after a cut: the new branch and the one it
+        # superseded, in either order.
+        sha = self.publish_both({"net/foo/Makefile": makefile("foo-1.2.4")})
+        self.repo.publish("pkgsrc-2026Q4", sha)
+        for branches in (
+                "origin/trunk origin/pkgsrc-2026Q4 origin/pkgsrc-2026Q3",
+                "origin/trunk origin/pkgsrc-2026Q3 origin/pkgsrc-2026Q4"):
+            result = self.lookup(branches=branches)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([r[0] for r in rows(result.stdout)],
+                             branches.split())
+            self.assertEqual(result.stderr, "")
+        # A third, newer than both, is the only one added.
+        self.repo.publish("pkgsrc-2027Q1", sha)
+        for branches in (
+                "origin/trunk origin/pkgsrc-2026Q4 origin/pkgsrc-2026Q3",
+                "origin/trunk origin/pkgsrc-2026Q3 origin/pkgsrc-2026Q4"):
+            result = self.lookup(branches=branches)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([r[0] for r in rows(result.stdout)],
+                             branches.split() + ["origin/pkgsrc-2027Q1"])
+            self.assertEqual(result.stderr.count("warning:"), 1)
+
+    def test_only_a_quarterly_name_is_a_new_quarterly_branch(self):
+        sha = self.publish_both({"net/foo/Makefile": makefile("foo-1.2.4")})
+        self.repo.publish("pkgsrc-2026Q4-base", sha)
+        self.repo.publish("pkgsrc-wip", sha)
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r[0] for r in rows(result.stdout)], [
+            "origin/trunk", "origin/pkgsrc-2026Q3"])
+        self.assertEqual(result.stderr, "")
+
+    def test_local_branch_of_the_same_name_does_not_hide_it(self):
+        # refs/heads/origin/pkgsrc-2026Q4 makes git print the remote
+        # ref's short name as remotes/origin/pkgsrc-2026Q4. The new
+        # branch must not drop out of the run in silence: the name is
+        # ambiguous, and the run fails on it as it would for a listed
+        # branch.
+        sha = self.publish_both({"net/foo/Makefile": makefile("foo-1.2.4")})
+        self.repo.publish("pkgsrc-2026Q4", sha)
+        self.repo.git("update-ref", "refs/heads/origin/pkgsrc-2026Q4", sha)
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("warning: origin/pkgsrc-2026Q4 is newer",
+                      result.stderr)
+        self.assertIn("ambiguous", result.stderr)
+
+    def test_unlisted_branch_without_the_package_is_absent(self):
+        # A package that left trunk before the cut is still on the
+        # listed quarterly branch: the new branch must not fail the
+        # run, which no edit to the list could then mend.
+        sha = self.repo.commit({"net/bar/Makefile": makefile("bar-2.0")})
+        self.repo.publish("trunk", sha)
+        self.repo.publish("pkgsrc-2026Q4", sha)
+        self.repo.publish("pkgsrc-2026Q3", self.repo.commit(
+            {"net/foo/Makefile": makefile("foo-1.2.3")}))
+        self.repo.move_head_away()
+        result = self.lookup(branches="origin/pkgsrc-2026Q3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/pkgsrc-2026Q3", "net/foo", "foo-1.2.3", "-"),
+            ("origin/pkgsrc-2026Q4", "net/foo", "-", "absent"),
+        ])
+        # Listed, the same branch is still an error.
+        result = self.lookup(
+            branches="origin/pkgsrc-2026Q4 origin/pkgsrc-2026Q3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("net/foo", result.stderr)
+
     def test_malformed_quarterly_name_fails(self):
         self.publish_both({"net/foo/Makefile": makefile("foo-1.2.4")})
         result = self.lookup(branches="origin/trunk origin/pkgsrc-2026q3")

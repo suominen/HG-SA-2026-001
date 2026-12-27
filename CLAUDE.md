@@ -589,15 +589,15 @@ columns*). `pkgsrc-2026Q3` was superseded that day, its row
 already fixed: the row stays, and the helper still reads the branch.
 
 **When `pkgsrc-2027Q1` or FreeBSD ports `2027Q1` is cut** (pkgsrc's
-around the end of March, the ports one around the turn of the year),
-add its row above the older quarterly row and add the branch to
-`BRANCHES` in `scripts/pkgsrc-versions` or
-`scripts/freebsd-ports-versions` in an interactive session (the
-headless agent cannot edit `scripts/`). The older quarterly's row
-stays, whatever its verdict: a row the tracker has carried is not
-removed when its branch is superseded.
-Likewise the OpenBSD `-stable` row moves to 8.1 when that is released
-(spring 2027).
+around the end of March, FreeBSD ports' at the start of January), the
+helper reads the new branch without its being listed and the routine run
+adds its rows: see *A new quarterly branch* in the pkgsrc recipe. An
+interactive session then adds the branch to `BRANCHES` in the matching
+helper and names it here and in the prompt (the headless agent cannot
+edit `scripts/`). The older quarterly's rows stay, whatever their
+verdict: a row the tracker has carried is not removed when its branch is
+superseded. Likewise the OpenBSD `-stable` row moves to 8.1 when that is
+released (spring 2027).
 
 ## The lookup helpers and `scripts/tracked-ids`
 
@@ -707,6 +707,13 @@ and `nixpkgs-26.11`. Each release has one such channel: it was named
 lighter Hydra gate and usually lead their siblings by hours to days.
 Which release channels are tracked changes only in an interactive
 session.
+
+**A release's rows are never retired.** A release that ships while
+the tracker runs adds its rows, and the one it supersedes keeps
+every row the tracker already has — channels, branch and
+`nixpkgs-XX.YY` alike, fixed or not — frozen at their final verdict
+once its channels stop updating. Removing a row needs the user's
+agreement in an interactive session.
 
 ```sh
 ~/src/HG-SA-2026-001/scripts/nixpkgs-versions
@@ -926,6 +933,78 @@ Record the full identifier, `nbN` included, in the row — that is what
 `pkg_info -e` prints on a host.
 
 If `~/src/netbsd/pkgsrc` is missing, fail loudly rather than guessing.
+
+### A new quarterly branch
+
+NetBSD cuts a quarterly branch every three months, at the end of
+March, June, September and December. `scripts/pkgsrc-versions` reads
+any quarterly branch in the clone that is newer than every one in its
+list: it prints that branch's rows after the listed ones and names
+the branch in a warning. **The routine run that first sees such rows
+adds them to the tracker** — the same set of rows the older quarterly
+has, in the same cell wording, directly above the older quarterly's
+rows — with verdicts from the usual rule applied to what the new
+branch builds.
+
+**Expect a fixed row to be born fixed.** A quarterly branch is cut
+from trunk and inherits its fixes, so a fix that was on trunk before
+the cut has no commit of its own on the branch. The branch's own
+history lists only what landed after the cut, oldest first:
+
+```sh
+~/src/HG-SA-2026-001/scripts/git-read -C ~/src/netbsd/pkgsrc log --first-parent --reverse --format='%h %cd %s' --date=short origin/trunk..origin/<branch>
+```
+
+Find the fixing commit on the new branch by content, as above. If it
+is not in that list, the branch inherited it. Then:
+
+- ***Fixed since*: none.** Leave the cell `—` and give the reason in
+  *Status*: `Fixed — since the branch was cut`. A via row keeps its
+  `via` note.
+- ***First fixed*:** the identifier the branch built at the first
+  commit the command above prints;
+  `~/src/HG-SA-2026-001/scripts/pkgsrc-versions -b <commit>` reads it.
+- **Log the birth date instead:** the date on the first line the
+  command above prints, the earliest day the branch can be shown to
+  exist. If it prints nothing yet, record the date of the run and say
+  so.
+
+A row that is not fixed on the new branch gets the verdict and note
+the usual rule gives it, and a fix that reaches the branch later, by
+pull-up, is dated and versioned by the usual rules.
+
+**The superseded quarterly's rows stay**, fixed ones included, and
+the helper goes on reading that branch. pkgsrc maintains only its latest quarterly
+branch, so rewrite the `### pkgsrc` prose for the new state: the new
+branch is the current quarterly, and for a row still vulnerable on
+the old one no fix is coming — a host on it moves to the new
+quarterly or to `pkgsrc-current`. Add one sub-bullet for the cut to
+the verification log's pkgsrc entry.
+
+**Say in the commit message that the branch was cut and its rows
+added.** That is how the cut gets noticed, and an interactive session
+then finishes the job, which the headless run cannot (it edits no
+`scripts/`): list the branch in the helper's `BRANCHES`, and name it
+in `CLAUDE.md`'s tables and recipes and in the prompt. Nothing is
+retired: the superseded quarterly keeps its rows whatever their
+verdict, and stays in `BRANCHES`.
+
+A package the new branch does not carry prints `absent` there and
+gets no row. If the helper fails on the new branch, record nothing
+for pkgsrc that run and say why in the commit message.
+
+If `~/src/netbsd/pkgsrc` is missing, fail loudly rather than guessing.
+
+**FreeBSD ports quarterly branches** — cut at the start of January,
+April, July and October — are handled the same way:
+`scripts/freebsd-ports-versions` reads a new one without its being
+listed, prints its rows after the listed ones and names it in a warning,
+and the routine run that first sees those rows adds them and reports the
+cut in its commit message. There `origin/main..origin/<branch>` lists
+the branch's own commits and
+`~/src/HG-SA-2026-001/scripts/freebsd-ports-versions -b <commit>` reads
+the version at the first of them. A port the new branch does not carry
+prints `absent` there and gets no row.
 
 ### The clone is the source; a commit mail is a one-off exception
 

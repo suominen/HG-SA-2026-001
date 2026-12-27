@@ -107,7 +107,11 @@ or \`-\` when none is.
 A tracked quarterly branch the clone does not have yet -- one NetBSD
 has not cut -- prints \`-\` for the identifier and \`absent\` in the
 last column instead of failing, so the row can exist ahead of the
-branch. A missing origin/trunk, or a package missing from a branch
+branch. A quarterly branch the clone has that is newer than every
+listed one -- one cut since the list was last edited -- is read too,
+after the listed branches and newest first, with a warning naming
+it, and a package it does not carry prints \`absent\` there; a list
+with no quarterly branch gets none. A missing origin/trunk, or a package missing from a branch
 that exists, is an error: the clone is not what it should be. A
 clone not fetched in the last 24 hours draws a warning, since every
 row may then be stale.
@@ -665,14 +669,46 @@ then
     warn "${PKGSRC} not fetched in the last 24 hours; rows may be stale"
 fi
 
-# The newest quarterly branch the clone has; a tracked quarterly branch
-# missing from the clone is only legitimate if it is newer than this.
-newest="$(pkgsrc_git for-each-ref --format='%(refname:short)' \
+# Every quarterly branch the clone has, oldest first: the names sort
+# in date order. lstrip, not short: a local branch of the same name
+# turns the short name into remotes/origin/..., which is no match,
+# and the branch would go unread in silence instead of failing as
+# an ambiguous name does.
+quarterlies="$(pkgsrc_git for-each-ref --format='%(refname:lstrip=2)' \
     'refs/remotes/origin/pkgsrc-*' |
+    grep -x 'origin/pkgsrc-[0-9][0-9][0-9][0-9]Q[1-4]' |
+    sort)" ||
+true
+
+# The newest of them; a tracked quarterly branch missing from the
+# clone is only legitimate if it is newer than this.
+newest="$(printf '%s\n' "${quarterlies}" | sed -n '$p')"
+
+# A quarterly branch cut since the list was last edited is read too,
+# after the listed ones and newest first: NetBSD cuts one every three
+# months, and a list nobody has edited would otherwise go on
+# reporting the superseded branch as the current one. A list that
+# names no quarterly branch asks for none.
+listed="$(printf '%s\n' ${BRANCHES} |
     grep -x 'origin/pkgsrc-[0-9][0-9][0-9][0-9]Q[1-4]' |
     sort |
     sed -n '$p')" ||
 true
+unlisted=''
+if [ -n "${listed}" ]
+then
+    for branch in ${quarterlies}
+    do
+	if [ "${branch}" != "${listed}" ] &&
+	    [ "$(printf '%s\n%s\n' "${listed}" "${branch}" |
+		sort | sed -n '$p')" = "${branch}" ]
+	then
+	    warn "${branch} is newer than every listed quarterly branch;" \
+		'reading it too'
+	    unlisted="${branch} ${unlisted}"
+	fi
+    done
+fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT INT TERM HUP
@@ -682,7 +718,7 @@ pattern_file="${tmp}/ids"
 grep -v -e '^#' -e '^[ 	]*$' "${IDS}" > "${pattern_file}" ||
 die "No ids in ${IDS}"
 
-for branch in ${BRANCHES}
+for branch in ${BRANCHES} ${unlisted}
 do
     if ! pkgsrc_git rev-parse --verify --quiet \
 	"${branch}^{commit}" > /dev/null
@@ -713,6 +749,20 @@ do
 
     for pkg in ${PACKAGES}
     do
+	# A package the listed branches have may be gone from one
+	# nobody listed (it left trunk before the cut). Failing there
+	# would fail every run, and no edit to the list could mend it.
+	case " ${unlisted} " in
+	*" ${branch} "*)
+	    if ! pkgsrc_git cat-file -e "${branch}:${pkg}/Makefile" \
+		2> /dev/null
+	    then
+		printf '%s\t%s\t-\tabsent\n' "${branch}" "${pkg}"
+		continue
+	    fi
+	    ;;
+	esac
+
 	# Assign in two steps: a die inside read_makefile's substitution
 	# would otherwise only end the subshell.
 	read_makefile "${branch}" "${pkg}" > "${tmp}/mk"

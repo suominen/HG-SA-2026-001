@@ -184,6 +184,11 @@ works without them.
 
         @HELPERS@/freebsd-ports-versions
 
+      A warning that a branch "is newer than every listed quarterly
+      branch" means a quarterly branch was cut: the helper prints its
+      rows too. Add them as "A new quarterly branch" in CLAUDE.md
+      says, and say so in the commit message.
+
       Record the version it prints (what `pkg info` shows, with `_N`
       and `,N`) verbatim as Current version; never record `?` — read
       the Makefile with `@HELPERS@/git-read -C ~/src/freebsd/ports show
@@ -343,6 +348,11 @@ works without them.
       origin/pkgsrc-2026Q4 and origin/pkgsrc-2026Q3:
 
         @HELPERS@/pkgsrc-versions
+
+      A warning that a branch "is newer than every listed quarterly
+      branch" means a quarterly branch was cut: the helper prints its
+      rows too. Add them as "A new quarterly branch" in CLAUDE.md
+      says, and say so in the commit message.
 
       It prints `?` for this package by design (the name depends on
       the Python version), so build the identifier as the pkgsrc

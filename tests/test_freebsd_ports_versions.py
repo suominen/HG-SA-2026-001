@@ -354,6 +354,137 @@ class FreebsdPortsVersionsTest(TempDirTest):
         self.assertEqual(rows(result.stdout), [
             ("origin/2027Q2", "archivers/foo", "-", "absent")])
 
+    def test_newer_unlisted_quarterly_branch_is_read(self):
+        # FreeBSD cut a branch since the list was last edited.
+        self.repo.publish("main", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")}))
+        old = self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.0")})
+        self.repo.publish("2026Q3", old)
+        self.repo.publish("2026Q4", old)
+        self.repo.publish("2027Q1", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1",
+                                                portrevision=1)}))
+        self.repo.move_head_away()
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/main", "archivers/foo", "1.2.1", "-"),
+            ("origin/2026Q4", "archivers/foo", "1.2.0", "-"),
+            ("origin/2027Q1", "archivers/foo", "1.2.1_1", "-"),
+        ])
+        self.assertIn("warning: origin/2027Q1", result.stderr)
+        self.assertNotIn("2026Q3", result.stderr)
+
+    def test_every_newer_unlisted_quarterly_branch_is_read(self):
+        # Two cuts went by: both are read, the newest first.
+        sha = self.publish_both(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        self.repo.publish("2027Q1", sha)
+        self.repo.publish("2027Q2", sha)
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r[0] for r in rows(result.stdout)], [
+            "origin/main", "origin/2026Q4", "origin/2027Q2", "origin/2027Q1"])
+        self.assertIn("warning: origin/2027Q2", result.stderr)
+        self.assertIn("warning: origin/2027Q1", result.stderr)
+
+    def test_listed_newest_quarterly_branch_draws_no_warning(self):
+        sha = self.publish_both(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        self.repo.publish("2026Q3", sha)
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(rows(result.stdout)), 2)
+        self.assertEqual(result.stderr, "")
+
+    def test_no_quarterly_listed_reads_no_quarterly(self):
+        # A list without a quarterly branch asks for none.
+        sha = self.publish_both(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        self.repo.publish("2027Q1", sha)
+        for branches in ("origin/main", sha):
+            result = self.lookup(branches=branches)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([r[0] for r in rows(result.stdout)], [branches])
+            self.assertEqual(result.stderr, "")
+
+    def test_two_listed_quarterly_branches_add_nothing(self):
+        # The list after a cut: the new branch and the one it
+        # superseded, in either order.
+        sha = self.publish_both(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        self.repo.publish("2027Q1", sha)
+        for branches in ("origin/main origin/2027Q1 origin/2026Q4",
+                         "origin/main origin/2026Q4 origin/2027Q1"):
+            result = self.lookup(branches=branches)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([r[0] for r in rows(result.stdout)],
+                             branches.split())
+            self.assertEqual(result.stderr, "")
+        # A third, newer than both, is the only one added.
+        self.repo.publish("2027Q2", sha)
+        for branches in ("origin/main origin/2027Q1 origin/2026Q4",
+                         "origin/main origin/2026Q4 origin/2027Q1"):
+            result = self.lookup(branches=branches)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([r[0] for r in rows(result.stdout)],
+                             branches.split() + ["origin/2027Q2"])
+            self.assertEqual(result.stderr.count("warning:"), 1)
+
+    def test_branch_listed_ahead_of_its_cut_adds_nothing(self):
+        self.publish_both(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        result = self.lookup(
+            branches="origin/main origin/2027Q1 origin/2026Q4")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r[0] for r in rows(result.stdout)], [
+            "origin/main", "origin/2027Q1", "origin/2026Q4"])
+        self.assertEqual(rows(result.stdout)[1][2:], ("-", "absent"))
+        self.assertEqual(result.stderr, "")
+
+    def test_only_a_quarterly_name_is_a_new_quarterly_branch(self):
+        sha = self.publish_both(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        self.repo.publish("2027Q1-wip", sha)
+        self.repo.publish("9999-branch", sha)
+        result = self.lookup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r[0] for r in rows(result.stdout)], [
+            "origin/main", "origin/2026Q4"])
+        self.assertEqual(result.stderr, "")
+
+    def test_local_branch_of_the_same_name_does_not_hide_it(self):
+        # refs/heads/origin/2027Q1 makes git print the remote ref's
+        # short name as remotes/origin/2027Q1. The new branch must
+        # not drop out of the run in silence: the name is ambiguous,
+        # and the run fails on it as it would for a listed branch.
+        sha = self.publish_both(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.1")})
+        self.repo.publish("2027Q1", sha)
+        self.repo.git("update-ref", "refs/heads/origin/2027Q1", sha)
+        result = self.lookup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("warning: origin/2027Q1 is newer", result.stderr)
+        self.assertIn("ambiguous", result.stderr)
+
+    def test_unlisted_branch_without_the_ports_is_absent(self):
+        # A port only the listed quarterly branch has (a series that
+        # left main) must not fail the run once the next one is cut.
+        sha = self.repo.commit(
+            {"archivers/bar/Makefile": makefile("bar", "2.0")})
+        self.repo.publish("main", sha)
+        self.repo.publish("2027Q1", sha)
+        self.repo.publish("2026Q4", self.repo.commit(
+            {"archivers/foo/Makefile": makefile(distversion="1.2.0")}))
+        self.repo.move_head_away()
+        result = self.lookup(branches="origin/2026Q4")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(rows(result.stdout), [
+            ("origin/2026Q4", "archivers/foo", "1.2.0", "-"),
+            ("origin/2027Q1", "archivers/foo", "-", "absent"),
+        ])
+
     def test_id_in_a_sibling_port_does_not_count(self):
         # lang/php85-extensions sits beside lang/php85.
         self.publish_both({
