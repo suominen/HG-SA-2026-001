@@ -119,6 +119,7 @@ became available.
 | OpenBSD ports | 8.0 `-stable` | `7.2.6` | `7.2.6` | 2026-12-04 | :white_check_mark: Fixed |
 | pkgsrc | `pkgsrc-current` | `py314-mercurial-7.2.6` | `py314-mercurial-7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
 | pkgsrc | `pkgsrc-2026Q4` | `py314-mercurial-7.2.6` | `py314-mercurial-7.2.6` | — | :white_check_mark: Fixed — since the branch was cut |
+| pkgsrc | `pkgsrc-2026Q3` | `py313-mercurial-7.2.6` | `py313-mercurial-7.2.6` | 2026-12-05 | :white_check_mark: Fixed |
 {.distros}
 
 ### Mercurial
@@ -215,8 +216,8 @@ branch, carry 7.2.6. The branch was cut after the update was imported
 and has carried it from the start.
 
 `pkgsrc-2026Q3`, which it superseded, received the update before the
-cut. It gets no further fixes — a host still on it should move to
-`pkgsrc-2026Q4`.
+cut, via pull-up ticket #7426. It gets no further fixes — a host
+still on it should move to `pkgsrc-2026Q4`.
 
 The identifier carries an `nbN` suffix when the package's
 `PKGREVISION` is set; that revision bumps for many reasons besides
@@ -432,8 +433,8 @@ reproduced. Most readers never need it.
     2026-12-04 — the 8.0 `-stable` row's *Fixed since*.
 - **pkgsrc** (local clone, `scripts/pkgsrc-versions`, which prints
   `?` for this package; the version read from its Makefiles):
-  - `devel/py-mercurial` on `origin/trunk` and
-    `origin/pkgsrc-2026Q4`; the version is `VERSION` in
+  - `devel/py-mercurial` on `origin/trunk`, `origin/pkgsrc-2026Q4`
+    and `origin/pkgsrc-2026Q3`; the version is `VERSION` in
     `version.mk`.
   - `origin/trunk` reached 7.2.6 in commit `d63c034d6764`, dated
     2026-12-03 — the `pkgsrc-current` row's *Fixed since*.
@@ -441,8 +442,12 @@ reproduced. Most readers never need it.
     `3bea2b3ef121`, which contains that commit and builds
     `py314-mercurial-7.2.6`; its first own commit, `b2f8eccced0d`, is
     dated 2026-12-26.
-  - No patch on either branch names a tracked advisory.
-  - The Python default is 3.14 on both branches.
+  - `origin/pkgsrc-2026Q3` reached 7.2.6 in commit `5d9c87306db4`,
+    dated 2026-12-05 (pull-up ticket #7426) — that row's *Fixed
+    since*.
+  - No patch on any of the three branches names a tracked advisory.
+  - The Python default is 3.14 on `origin/trunk` and
+    `origin/pkgsrc-2026Q4`, and 3.13 on `origin/pkgsrc-2026Q3`.
 {{< /details >}}
 
 ## References

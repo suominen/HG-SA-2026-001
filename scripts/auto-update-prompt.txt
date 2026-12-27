@@ -339,8 +339,8 @@ works without them.
       "OpenBSD verification recipe" in CLAUDE.md to read what the
       branch carries, and flip only if it names every advisory.
 
-   f. pkgsrc — devel/py-mercurial on origin/trunk (= pkgsrc-current)
-      and origin/pkgsrc-2026Q4:
+   f. pkgsrc — devel/py-mercurial on origin/trunk (= pkgsrc-current),
+      origin/pkgsrc-2026Q4 and origin/pkgsrc-2026Q3:
 
         @HELPERS@/pkgsrc-versions
 
@@ -355,7 +355,7 @@ works without them.
         @HELPERS@/git-read -C ~/src/netbsd/pkgsrc show origin/trunk:lang/python/pyversion.mk
 
       (<NNN> is PYTHON_VERSION_DEFAULT; repeat with
-      origin/pkgsrc-2026Q4.) Never record `?` as a version. VERSION at
+      origin/pkgsrc-2026Q4 and origin/pkgsrc-2026Q3.) Never record `?` as a version. VERSION at
       7.2.6 or later fixes the row. An id in the helper's last column
       means a patch names it — read the patch to see which advisories
       it covers. Derive a flip's Fixed since from the fixing commit,

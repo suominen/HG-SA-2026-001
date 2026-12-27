@@ -28,7 +28,7 @@ export GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL GIT_NO_REPLACE_OBJECTS
 PROG="${0##*/}"
 
 PKGSRC="${HOME}/src/netbsd/pkgsrc"
-BRANCHES='origin/trunk origin/pkgsrc-2026Q4'
+BRANCHES='origin/trunk origin/pkgsrc-2026Q4 origin/pkgsrc-2026Q3'
 PACKAGES='devel/py-mercurial'
 IDS="${0%/*}/tracked-ids"
 
