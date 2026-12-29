@@ -3,7 +3,7 @@ title: "HG-SA-2026-001 — Mercurial 7.2.6 security release (4 advisories)"
 description: "Mercurial code execution through hg archive, parallel updates, and .hgsub (HG-SA-2026-001 to HG-SA-2026-004), fixed in Mercurial 7.2.6 — upstream Mercurial, Debian, FreeBSD ports, NixOS, OpenBSD ports, and pkgsrc patch status tracker"
 layout: "single"
 date: 2026-12-03
-lastmod: 2026-12-27
+lastmod: 2026-12-29
 cover:
   image: "hg-sa-2026-001-tracker.png"
   alt: "HG-SA-2026-001 — Mercurial 7.2.6 security release tracker"
@@ -429,8 +429,8 @@ reproduced. Most readers never need it.
     since*.
   - The `OPENBSD_8_0` branch's Makefile reached 7.2.6 in revision
     1.142.2.1, dated 2026-12-03, per the CVS web.
-  - `packages-stable/amd64/` lists `mercurial-7.2.6.tgz` dated
-    2026-12-04 — the 8.0 `-stable` row's *Fixed since*.
+  - `packages-stable/amd64/` first carried `mercurial-7.2.6.tgz` with
+    the date 2026-12-04 — the 8.0 `-stable` row's *Fixed since*.
 - **pkgsrc** (local clone, `scripts/pkgsrc-versions`, which prints
   `?` for this package; the version read from its Makefiles):
   - `devel/py-mercurial` on `origin/trunk`, `origin/pkgsrc-2026Q4`
