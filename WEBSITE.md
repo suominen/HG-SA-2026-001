@@ -185,11 +185,11 @@ mails the summary.
 
 ## Risks & gotchas
 
-- **Archiving needs a CVE-led title or a feed change.** kimmo.cloud's
-  `bin/render-feed` refuses an archive-page entry whose title does not
-  start with a CVE id. The live front page accepts this tracker's
-  title; the archive page will not until that rule is extended or a
-  CVE is assigned. `~/src/kimmo.cloud/TODO.md` carries the item.
+- **The archive page sorts by advisory id.** kimmo.cloud's
+  `bin/render-feed` orders the archive page by the id leading each
+  title, prefix first, so this tracker's entry follows every CVE
+  entry there. The rule was extended from CVE ids for this tracker's
+  archival on 2027-01-01.
 - **Anchor drift.** Hugo/Goldmark's heading slugger differs from
   GitHub's for headings with em dashes, parens, plus signs, or slashes.
   The tracker links internally to `#advisories` and

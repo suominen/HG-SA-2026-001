@@ -42,24 +42,33 @@ packages for HG-SA-2026-005. One *Patch status* table with live
 
 ## Your task
 
-Keep `site/content/_index.md` (the canonical tracker) up to date as the
-tracked distributions pick up Mercurial 7.2.6 or backport the four
-fixes.
+This tracker was archived on 2027-01-01 — it is no longer updated.
+Upstream Mercurial, Debian sid, forky and trixie, FreeBSD ports,
+OpenBSD ports, pkgsrc, and every NixOS 26.11 and unstable channel and
+branch ship a fixed Mercurial. The rows left `:x:` were frozen as
+they stood:
 
-**In an interactive session**, rebuild with `make build` and publish
-with `make dist` — publishing is externally visible, so ask first. **In
-the scheduled headless run**, do neither: edit the pages, leave a commit
-message and stop; the wrapper commits onto `auto-update`. `make` is
-deliberately absent from that run's allowlist, and the publish happens
-later, from a human-reviewed merge.
+- **Debian 12 (bookworm)**: HG-SA-2026-001, HG-SA-2026-003 and
+  HG-SA-2026-004 were still open on the security tracker, with no
+  security upload. The user decided to stop waiting for it; the page
+  points readers at the security tracker.
+- **NixOS 26.05** (`nixos-26.05`, `nixos-26.05-small`, the
+  `release-26.05` branch): end of life on 2026-12-31 on the 7.1
+  series, with no backport on the branch or its staging branches.
 
-A scheduled background agent runs against this repo to refresh the
-tracker on its own. If you find the file has been edited since you
-last looked, that's likely why — re-read before assuming stale state.
+None of the four advisories had a CVE id at the archive.
 
-To retire (archive) this tracker — when every tracked distribution has
-shipped a fix, or the bug is otherwise no longer worth active tracking —
-follow `~/src/cve-tracker-template/LIFECYCLE.md` § "Retiring a tracker".
+The auto-update (unit symlink, transcripts, worktree, `auto-update`
+branch) has been torn down; do not resume routine updates, and read
+the recipes below as history. If a genuinely new fact surfaces (a CVE
+assignment, a Debian DLA for bookworm), edit
+`site/content/_index.md`, rebuild with `make build`, and publish with
+`make dist` — publishing is externally visible, so ask first — but
+the default state is frozen.
+
+The retirement followed `~/src/cve-tracker-template/LIFECYCLE.md`
+§ "Retiring a tracker" — the playbook for retiring (archiving) any of
+these trackers.
 
 ## Repo layout
 
@@ -535,11 +544,9 @@ tracker, whose temporary entries then turn into CVE pages):
 
 The slug and the title stay as they are
 (`~/src/cve-tracker-template/LIFECYCLE.md` § "Nickname / CVE — the
-slug decision"). One thing does depend on a CVE: kimmo.cloud's
-`bin/render-feed` refuses an archive-page title that does not start
-with a CVE id, so this tracker cannot be archived under its present
-title until that rule is extended or a CVE leads the title —
-`~/src/kimmo.cloud/TODO.md` carries the item.
+slug decision"). kimmo.cloud's archive page sorts its entries by
+the advisory id leading each title, prefix first, so this tracker's
+entry follows every CVE entry there under its present title.
 
 ## Distros tracked
 
