@@ -113,7 +113,7 @@ became available.
 | nixpkgs | `master` branch | `7.2.6` | `7.2.6` | 2026-12-24 | :white_check_mark: Fixed |
 | nixpkgs | `release-26.11` branch | `7.2.6` | `7.2.6` | 2026-12-31 | :white_check_mark: Fixed |
 | nixpkgs | `release-26.05` branch | `7.1.2` | — | — | :x: Vulnerable |
-| nixpkgs | `nixpkgs-26.11` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `release-26.11`; channel for non-NixOS Nix users |
+| nixpkgs | `nixpkgs-26.11` | `7.2.6` | `7.2.6` | 2027-01-01 | :white_check_mark: Fixed — channel for non-NixOS Nix users |
 | nixpkgs | `nixpkgs-unstable` | `7.2.6` | `7.2.6` | 2026-12-25 | :white_check_mark: Fixed — channel for non-NixOS Nix users |
 | OpenBSD ports | `-current` | `7.2.6` | `7.2.6` | 2026-12-03 | :white_check_mark: Fixed |
 | OpenBSD ports | 8.0 `-stable` | `7.2.6` | `7.2.6` | 2026-12-04 | :white_check_mark: Fixed |
@@ -174,9 +174,9 @@ patches or a move to 7.2.6.
 
 The 7.2.6 update for unstable has reached `master`, and every
 unstable channel — `nixos-unstable`, `nixos-unstable-small`, and
-`nixpkgs-unstable` — now publishes a build carrying it. The 26.11
-backport has reached `release-26.11`, `nixos-26.11`, and
-`nixos-26.11-small`; `nixpkgs-26.11` has yet to publish it.
+`nixpkgs-unstable` — publishes a build carrying it. The 26.11
+backport has reached `release-26.11` and all three of its channels:
+`nixos-26.11`, `nixos-26.11-small`, and `nixpkgs-26.11`.
 
 `nixpkgs-unstable` and `nixpkgs-26.11` are the channels for Nix users
 outside NixOS — on macOS or another Linux distribution; `nixpkgs-26.11`
@@ -428,6 +428,8 @@ reproduced. Most readers never need it.
   - Both read the same way as the NixOS channels.
   - `nixpkgs-unstable` first shipped the fix as release
     `nixpkgs-27.05pre1151133.c6886d43ba48`.
+  - `nixpkgs-26.11` first shipped the fix as release
+    `nixpkgs-26.11pre1133933.32495c760d5d`.
 - **OpenBSD ports** (local clone, `scripts/openbsd-ports-versions`;
   the 8.0 package index on `cdn.openbsd.org`):
   - `devel/mercurial` on `origin/master` reached 7.2.6 in commit
