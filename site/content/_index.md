@@ -3,7 +3,7 @@ title: "HG-SA-2026-001 — Mercurial 7.2.6 security release (4 advisories)"
 description: "Mercurial code execution through hg archive, parallel updates, and .hgsub (HG-SA-2026-001 to HG-SA-2026-004), fixed in Mercurial 7.2.6 — upstream Mercurial, Debian, FreeBSD ports, NixOS, OpenBSD ports, and pkgsrc patch status tracker"
 layout: "single"
 date: 2026-12-03
-lastmod: 2026-12-31
+lastmod: 2027-01-01
 cover:
   image: "hg-sa-2026-001-tracker.png"
   alt: "HG-SA-2026-001 — Mercurial 7.2.6 security release tracker"
@@ -106,7 +106,7 @@ became available.
 | FreeBSD ports | `2026Q4` | `7.2.6` | `7.2.6` | 2026-12-06 | :white_check_mark: Fixed |
 | NixOS | `nixos-unstable` | `7.2.6` | `7.2.6` | 2026-12-25 | :white_check_mark: Fixed |
 | NixOS | `nixos-unstable-small` | `7.2.6` | `7.2.6` | 2026-12-24 | :white_check_mark: Fixed |
-| NixOS | `nixos-26.11` | `7.2.2` | — | — | :warning: Staged — 7.2.6 on `release-26.11` |
+| NixOS | `nixos-26.11` | `7.2.6` | `7.2.6` | 2026-12-31 | :white_check_mark: Fixed |
 | NixOS | `nixos-26.11-small` | `7.2.6` | `7.2.6` | 2026-12-31 | :white_check_mark: Fixed |
 | NixOS | `nixos-26.05` | `7.1.2` | — | — | :x: Vulnerable |
 | NixOS | `nixos-26.05-small` | `7.1.2` | — | — | :x: Vulnerable |
@@ -175,8 +175,8 @@ patches or a move to 7.2.6.
 The 7.2.6 update for unstable has reached `master`, and every
 unstable channel — `nixos-unstable`, `nixos-unstable-small`, and
 `nixpkgs-unstable` — now publishes a build carrying it. The 26.11
-backport has reached `release-26.11` and `nixos-26.11-small`;
-`nixos-26.11` and `nixpkgs-26.11` have yet to publish it.
+backport has reached `release-26.11`, `nixos-26.11`, and
+`nixos-26.11-small`; `nixpkgs-26.11` has yet to publish it.
 
 `nixpkgs-unstable` and `nixpkgs-26.11` are the channels for Nix users
 outside NixOS — on macOS or another Linux distribution; `nixpkgs-26.11`
@@ -402,6 +402,8 @@ reproduced. Most readers never need it.
     `nixos-27.05pre1151005.6303457f2fb1`.
   - `nixos-unstable` first shipped the fix as release
     `nixos-27.05pre1151249.cdaea047fcab`.
+  - `nixos-26.11` first shipped the fix as release
+    `nixos-26.11.4395.32495c760d5d`.
   - `nixos-26.11-small` first shipped the fix as release
     `nixos-26.11.4391.6d254c3056b0`.
 - **NixOS security tracker** ([tracker.security.nixos.org][nixos-sec])
