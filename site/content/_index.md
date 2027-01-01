@@ -10,6 +10,12 @@ cover:
   hiddenInSingle: true
 ---
 
+*This tracker is no longer updated.  Upstream Mercurial, Debian sid,
+forky and trixie, FreeBSD ports, NixOS 26.11 and unstable, OpenBSD
+ports, and pkgsrc ship fixed releases; NixOS 26.05 reached end of
+life without the fixes, and Debian 12 (bookworm) had not shipped them
+by 2027-01-01.*
+
 ## Summary
 
 | Field | Detail |
@@ -91,7 +97,8 @@ delivered: the update is waiting on a build, a merge, or a channel
 release. A host on it is still vulnerable until the update arrives
 and is installed.
 
-*Current version* is what the release ships today; *First fixed* is
+*Current version* is what the release shipped on 2027-01-01, when
+this page was last updated; *First fixed* is
 the first build that carried the fixes, and *Fixed since* the date it
 became available.
 
@@ -152,9 +159,11 @@ them under temporary names on the `mercurial` source package's page.
   fixes for HG-SA-2026-001, HG-SA-2026-003, and HG-SA-2026-004 onto
   7.0.1. HG-SA-2026-002 does not affect 7.0.
 - **sid** and **forky** are both fixed: forky's build has completed
-  the usual unstable-to-testing migration and now matches sid.
+  the usual unstable-to-testing migration and matches sid.
 - **bookworm** is on the 6.3 series, which only a security upload
-  with backported patches can fix.
+  with backported patches can fix. None had been made by 2027-01-01:
+  check the security tracker for its state since, and until it lists
+  bookworm as fixed, apply the [Mitigation](#mitigation) settings.
 
 ### FreeBSD ports
 
@@ -168,15 +177,17 @@ advisories, so `pkg audit` does not flag an installed `mercurial`.
 ### NixOS
 
 nixpkgs builds Mercurial from a single expression,
-`pkgs/by-name/me/mercurial/package.nix`. NixOS 26.05 is on the 7.1
-series, which gets no upstream release: it needs either backported
-patches or a move to 7.2.6.
+`pkgs/by-name/me/mercurial/package.nix`.
 
-The 7.2.6 update for unstable has reached `master`, and every
-unstable channel — `nixos-unstable`, `nixos-unstable-small`, and
-`nixpkgs-unstable` — publishes a build carrying it. The 26.11
-backport has reached `release-26.11` and all three of its channels:
-`nixos-26.11`, `nixos-26.11-small`, and `nixpkgs-26.11`.
+The 7.2.6 update is on `master`, and every unstable channel —
+`nixos-unstable`, `nixos-unstable-small`, and `nixpkgs-unstable` —
+publishes a build carrying it. The 26.11 backport is on
+`release-26.11` and in all three of its channels: `nixos-26.11`,
+`nixos-26.11-small`, and `nixpkgs-26.11`.
+
+NixOS 26.05 reached end of life on 2026-12-31 on the 7.1 series,
+with none of the fixes backported. No fix is coming — a host still
+on it should upgrade to NixOS 26.11.
 
 `nixpkgs-unstable` and `nixpkgs-26.11` are the channels for Nix users
 outside NixOS — on macOS or another Linux distribution; `nixpkgs-26.11`
@@ -196,11 +207,11 @@ it.
 
 The port is `devel/mercurial`. Both `-current` and the 8.0 `-stable`
 branch moved to 7.2.6 within hours of the release, and `-stable`'s
-`packages-stable` set now carries a rebuilt package too.
+`packages-stable` set carries a rebuilt package too.
 
 Packages follow the ports tree. On `-current`, `pkg_add -u` brings
 7.2.6 with the first package snapshot built after the port's update,
-which can be days later. On 8.0, `pkg_add -u` now installs the fixed
+which can be days later. On 8.0, `pkg_add -u` installs the fixed
 package directly.
 
 ### pkgsrc
@@ -423,6 +434,10 @@ reproduced. Most readers never need it.
     `6303457f2fb1`, on 2026-12-24.
   - It reached `origin/release-26.11` through the merge from
     `staging-next-26.11`, `6d254c3056b0`, on 2026-12-31.
+  - `origin/release-26.05`, `origin/staging-next-26.05` and
+    `origin/staging-26.05` were all still on the 7.1 series, with no
+    patch naming a tracked advisory, when NixOS 26.05 reached end of
+    life on 2026-12-31.
 - **nixpkgs-unstable, nixpkgs-26.11** (local nixpkgs clone,
   `scripts/nixpkgs-versions`):
   - Both read the same way as the NixOS channels.
